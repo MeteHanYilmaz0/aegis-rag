@@ -64,6 +64,8 @@ Bu, sistemin kalbidir ve sırayla çalışır:
 
 Yanıt; `answer` + `trace` (UI'da "Tree Trace") + `heatmap_scores` + `selected_node_ids` (hedef düğümler) + `execution_policy` (`Recursive Descent`/`Semantik Fallback`) + `fallback_triggered` döner. Descent yardımcıları için testler: `tests/test_descent.py`.
 
+**Çok-belge + sohbet (Faz 5.5).** `/api/query` iki opsiyonel alan alır: `history` (önceki sohbet turları) ve `document_ids` (çapraz-belge). Tek-belge çekirdeği `_gather_doc_context`'e indirildi; `_build_query_context` (tek belge) ve `_build_multi_doc_context` (çok belge) bu ortak çekirdeği paylaşır (davranış korunur, drift yok). Akış (`_prepare_context`): (1) **soru yoğunlaştırma** — `history` varsa tek ucuz LLM çağrısıyla takip sorusu bağımsız soruya çevrilir (`_condense_question`; çağrı patlarsa ham soru); (2) `document_ids` >1 ise **belge seçimi** sıfırıncı seviyesi (`_select_documents`: her belgenin kök-özeti frontier, LLM ilgili belgeleri seçer, yedek: tümü) → seçilen her belge için `_gather_doc_context` **bölünmüş bütçeyle** koşulur, bloklar belge adıyla etiketlenip birleştirilir → tek sentez. Testler: `tests/test_multidoc.py` (sahte LLM+DB; yoğunlaştırma/seçim/tek+çok belge uçtan uca). **Tuzak:** `node_id`'ler belge-içidir (belgeler arası çakışır) — bu yüzden scoped arama belge başına yapılır ve çok-belge modunda UI ısı/seçim vurgusu bilinçli boş döner.
+
 ### UI (`src/ui/app.py`)
 Tek dosyalık Streamlit. Sol sütun: ısı haritalı/seçili-düğüm vurgulu TOC ağacı. Sağ sütun: sohbet + dashboard rozetleri (policy/token/fallback) + Tree Trace expander. Yükleme, backend'in `BackgroundTasks` job'ını başlatıp `progress/{job_id}`'i 0.5sn aralıkla **bloklayarak poll eder** (timeout yok). Backend URL sabit: `http://127.0.0.1:8002`.
 

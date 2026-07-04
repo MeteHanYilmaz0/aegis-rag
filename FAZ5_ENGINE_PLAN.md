@@ -1,8 +1,14 @@
 # FAZ 5 — Aegis Engine: Parser- ve Model-Agnostik Belge Sohbet Motoru
 
 > **İLERLEME (2026-07-04):** ✅ 5.1 (sözleşmeler) · ✅ 5.3 (retrieval tabanı) · ✅ 5.2 (dayanıklılık)
-> · ✅ 5.4 (ablation) tamam ve commit'li (40 test geçiyor). **KALAN: 5.5 (çok-belge+sohbet),
-> 5.6 (servisleşme), Faz 6 (paper).** Detaylar hafızada (`project-roadmap`). Aşağıdaki §5.5/§5.6/§9'dan devam.
+> · ✅ 5.4 (ablation) · ✅ 5.5 (çok-belge + sohbet) tamam ve commit'li (54 test geçiyor).
+> **KALAN: 5.6 (servisleşme), Faz 6 (paper).** Detaylar hafızada (`project-roadmap`). Aşağıdaki §5.6/§9'dan devam.
+>
+> **5.5 notu:** Soru yoğunlaştırma (`history` → bağımsız soru, ucuz LLM, ham-soru yedeği),
+> çapraz-belge routing (`document_ids` → belge-seçim sıfırıncı seviyesi → seçilen her belge için
+> bölünmüş bütçeyle `_gather_doc_context`), UI çoklu-seçim + geçmiş gönderimi. Tek-belge yolu,
+> paylaşılan `_gather_doc_context` çekirdeğine indirildi (drift yok, davranış korundu). Uyarı:
+> çok-belge modunda UI ısı/seçim vurgusu bilinçli boş (node_id'ler belgeler arası çakışır).
 
 > **Bu belge, uygulayıcı agent (Opus) için kendi kendine yeterli bir iş planıdır.**
 > Mevcut mimariyi anlamak için önce `CLAUDE.md` ve `project_brain.md` (§6-7) okunmalıdır.

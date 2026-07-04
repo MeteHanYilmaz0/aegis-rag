@@ -39,10 +39,13 @@ db_manager = DBManager()
 OLLAMA_URL = config.OLLAMA_URL
 
 class QueryRequest(BaseModel):
-    document_id: int
+    # Tek belge (geriye uyumlu) VEYA çapraz-belge (document_ids). En az biri gerekli.
+    document_id: Optional[int] = None
+    document_ids: Optional[List[int]] = None
     query: str
     model_name: str = config.LLM_MODEL
     ablation: Optional[str] = None    # "flat_rag" → saf RAG modu (ölçüm/benchmark için)
+    history: Optional[List[Dict[str, str]]] = None   # önceki sohbet turları (soru yoğunlaştırma)
 
 def check_ollama_status() -> bool:
     """Ollama servisinin ayakta olup olmadığını kontrol eder."""
@@ -452,6 +455,29 @@ def _extractive_answer(context_blocks: List[str]) -> str:
     return "Belgede bu soruyla ilgili bilgi bulunamadı."
 
 
+def _densify_heatmap(scored_hits: List[Dict[str, Any]]) -> Dict[Any, float]:
+    """
+    Düğüm ısı skoru = en iyi chunk skoru × (1 + 0.1·log2(eşleşen chunk sayısı)).
+    Yoğun eşleşen bölüm, tek şanslı eşleşmeden ayrışır (bkz. FAZ 5.3).
+    """
+    node_chunk_scores: Dict[Any, List[float]] = {}
+    for hit in scored_hits:
+        n_id = hit["metadata"].get("node_id")
+        node_chunk_scores.setdefault(n_id, []).append(hit["hybrid_score"])
+    return {
+        n_id: round(max(scs) * (1 + 0.1 * math.log2(len(scs))), 4)
+        for n_id, scs in node_chunk_scores.items()
+    }
+
+
+def _passage_block(res: Dict[str, Any], label: str = "Pasaj") -> str:
+    """Bir arama sonucunu alıntılı bağlam bloğuna çevirir (bölüm yolu + varsa sayfa)."""
+    meta = res["metadata"]
+    page = meta.get("start_page")
+    page_str = f", s.{page}" if page and page != -1 else ""
+    return f"--- {label} ({meta.get('path', 'Genel')}{page_str}) ---\n{res['content']}"
+
+
 def _flat_rag_context(query, reranked_hits, heatmap_scores, trace):
     """
     ABLATION="flat_rag": ağaç/descent kapalı, saf RAG — global vektör top-k pasajları → sentez.
@@ -459,10 +485,7 @@ def _flat_rag_context(query, reranked_hits, heatmap_scores, trace):
     """
     blocks, tokens, budget = [], 0, config.TOKEN_BUDGET
     for idx, res in enumerate(reranked_hits[:config.CONTEXT_PASSAGES]):
-        meta = res["metadata"]
-        page = meta.get("start_page")
-        page_str = f", s.{page}" if page and page != -1 else ""
-        block = f"--- Pasaj #{idx + 1} ({meta.get('path', 'Genel')}{page_str}) ---\n{res['content']}"
+        block = _passage_block(res, f"Pasaj #{idx + 1}")
         t = calculate_approx_tokens(block)
         if tokens + t > budget:
             break
@@ -491,55 +514,42 @@ def _subtree_ids(root_ids, children_map):
     return out
 
 
-def _build_query_context(document_id: int, query: str, model_name: str, ablation: str = None):
+def _gather_doc_context(document_id: int, query: str, model_name: str,
+                        query_embedding: List[float], budget: int, trace: List[str],
+                        source_label: str = "") -> Dict[str, Any]:
     """
-    Retrieval + recursive descent + bağlam kurulumu; sentez prompt'unu, meta'yı ve extractive
-    yedeği döndürür. JSON ve streaming endpoint'leri paylaşır. Döner: (qa_prompt, meta, extractive).
-    ablation="flat_rag" → ağaç/descent kapalı saf RAG (ölçüm).
+    TEK belge için çekirdek retrieval: global çift-hat ısı haritası → recursive descent →
+    çift-hat kapsam kesişimi → kapsam-içi scoped pasaj + özet toplama. Hem tek-belge
+    (`_build_query_context`) hem çok-belge (`_build_multi_doc_context`) yolu bunu paylaşır;
+    böylece orkestrasyon mantığı tek yerde kalır (drift yok).
+
+    `source_label` boşken (tek-belge) çıktı/trace mevcut davranışla birebir aynıdır.
+    Doluysa (çok-belge) pasaj/özet blokları ve trace o belgeyle etiketlenir (alıntı atfı).
+    Döner: dict(has_nodes, blocks, tokens, structural_roots, heatmap_top, heatmap_scores, descent_ok).
     """
-    ablation = ablation or config.ABLATION
+    slabel = f"{source_label} · " if source_label else ""   # blok içi etiket öneki
+    tp = f"{source_label} " if source_label else ""          # trace satırı öneki
+    empty = {"has_nodes": False, "blocks": [], "tokens": 0, "structural_roots": set(),
+             "heatmap_top": [], "heatmap_scores": {}, "descent_ok": False}
+
     nodes = db_manager.get_document_nodes(document_id)
     if not nodes:
-        raise HTTPException(status_code=404, detail="Dokümana ait TOC ağacı bulunamadı.")
-
-    trace = []
+        return empty
     node_map = {n["id"]: n for n in nodes}
     children_map: Dict[Any, List[Dict[str, Any]]] = {}
     for n in nodes:
         children_map.setdefault(n["parent_id"], []).append(n)
 
-    # ==========================================
-    # 1. Heatmap (global çift-hat: ChromaDB + rerank) — UI + descent ipucu
-    # ==========================================
-    # Sorgu embedding'i bir kez hesaplanır; hem global heatmap hem scoped aramada paylaşılır.
-    query_embedding = db_manager.embedder.embed_query(query)
-    # Isı haritasını daha çok chunk'tan kur (seyrek sinyali yoğunlaştır).
+    # 1. Heatmap (global çift-hat: ChromaDB + rerank) — UI + descent ipucu.
+    #    Sorgu embedding'i bir kez hesaplanıp paylaşılır; ısı daha çok chunk'tan yoğunlaştırılır.
     semantic_raw = db_manager.query_chroma(document_id, query, top_k=config.SCOPED_TOP_K,
                                            query_embedding=query_embedding)
     scored_hits = lexical_semantic_rerank(query, semantic_raw, top_k=config.SCOPED_TOP_K)
     reranked_hits = scored_hits[:config.RERANK_TOP_K]   # global fallback bağlamı için ilk-k
-    # YOĞUNLAŞTIRMA: düğüm skoru = en iyi chunk skoru × (1 + 0.1·log2(eşleşen chunk sayısı)).
-    # Yoğun eşleşen bölüm, tek şanslı eşleşmeden ayrışır.
-    node_chunk_scores: Dict[Any, List[float]] = {}
-    for hit in scored_hits:
-        n_id = hit["metadata"].get("node_id")
-        node_chunk_scores.setdefault(n_id, []).append(hit["hybrid_score"])
-    heatmap_scores = {
-        n_id: round(max(scs) * (1 + 0.1 * math.log2(len(scs))), 4)
-        for n_id, scs in node_chunk_scores.items()
-    }
-    trace.append(f"🔥 **Semantik Isı Haritası:** {len(heatmap_scores)} düğüm pozitif eşleşme aldı.")
+    heatmap_scores = _densify_heatmap(scored_hits)
+    trace.append(f"🔥 **{tp}Semantik Isı Haritası:** {len(heatmap_scores)} düğüm pozitif eşleşme aldı.")
 
-    # ABLATION: saf RAG (ağaç/descent kapalı) — global pasajlarla doğrudan sentez
-    if ablation == "flat_rag":
-        return _flat_rag_context(query, scored_hits, heatmap_scores, trace)
-
-    # ==========================================
-    # 2. Recursive Descent (seviye seviye iniş)
-    # ==========================================
-    # Hız (model-agnostik): descent ancak yeterince zengin ağaçta değer katar. Düz/küçük
-    # ağaçta (örn. bölüm-yaprağı tezler) descent çoğunlukla LOW→fallback verir = boşa bir
-    # LLM çağrısı. Bu durumda descent atlanıp doğrudan ısı-kapsamlı aramaya geçilir.
+    # 2. Recursive Descent (yeterince zengin ağaçta; düz/küçük ağaçta boşa LLM çağrısını atla).
     if _should_run_descent(nodes):
         descent_heatmap = _aggregate_heatmap(heatmap_scores, children_map)  # ısıyı atalara yay
         targets, confidence, descended = run_recursive_descent(
@@ -547,25 +557,19 @@ def _build_query_context(document_id: int, query: str, model_name: str, ablation
         )
         descent_ok = bool(targets) and confidence != "LOW"
         if descent_ok:
-            trace.append(f"🎯 **Descent tamamlandı:** hedef düğümler {sorted(targets)} (güven: {confidence}).")
+            trace.append(f"🎯 **{tp}Descent tamamlandı:** hedef düğümler {sorted(targets)} (güven: {confidence}).")
         else:
-            trace.append("⚠️ **Descent zayıf/sonuçsuz → ısı haritası kapsamına geçiliyor.**")
+            trace.append(f"⚠️ **{tp}Descent zayıf/sonuçsuz → ısı haritası kapsamına geçiliyor.**")
     else:
-        targets, confidence, descended, descent_ok = set(), "SKIP", set(), False
-        trace.append(f"⏭️ **Düz/küçük ağaç ({len(nodes)} düğüm):** descent atlandı → doğrudan ısı-kapsamlı arama (hız).")
+        targets, descended, descent_ok = set(), set(), False
+        trace.append(f"⏭️ **{tp}Düz/küçük ağaç ({len(nodes)} düğüm):** descent atlandı → doğrudan ısı-kapsamlı arama (hız).")
 
-    # ==========================================
-    # 3. Bağlam: özetler + kapsam-içi pasajlar (Context Economy)
-    # ==========================================
-    context_blocks = []
-    current_token_count = 0
-    budget = config.TOKEN_BUDGET
-
-    # ÇİFT-HAT KESİŞİMİ: kapsam = yapısal hedefler (descent) ∪ ısı-haritası zirvesi.
-    # Descent yanlış dala inse bile (örn. tez Q3: descent ch5'e indi ama içerik ch3'te,
-    # ısı ch3'ü işaret etti) vektör sinyali telafi eder.
+    # 3. Bağlam: özetler + kapsam-içi pasajlar (Context Economy).
+    #    ÇİFT-HAT KESİŞİMİ: kapsam = yapısal hedefler (descent) ∪ ısı-haritası zirvesi ∪ ÖZET/ABSTRACT.
+    context_blocks: List[str] = []
+    tokens = 0
     heatmap_top = [nid for nid, _ in sorted(heatmap_scores.items(), key=lambda kv: kv[1], reverse=True)[:3]]
-    abstract_ids = _abstract_node_ids(nodes)  # ÖZET/ABSTRACT'ı her zaman kapsama kat
+    abstract_ids = _abstract_node_ids(nodes)
     structural_roots = set(targets) | set(descended)
     scope_roots = structural_roots | set(heatmap_top) | abstract_ids
 
@@ -578,11 +582,11 @@ def _build_query_context(document_id: int, query: str, model_name: str, ablation
             node = node_map.get(tid)
             summ = (node.get("summary") or "").strip() if node else ""
             if summ:
-                block = f"[ÖZET — {node['path']}]: {summ}"
+                block = f"[ÖZET — {slabel}{node['path']}]: {summ}"
                 t = calculate_approx_tokens(block)
-                if current_token_count + t <= summary_budget:
+                if tokens + t <= summary_budget:
                     context_blocks.append(block)
-                    current_token_count += t
+                    tokens += t
 
         # 3b. Kapsam-içi scoped pasaj araması (yapısal + ısı-zirvesi alt-ağaçları İÇİNDE)
         scope = list(_subtree_ids(scope_roots, children_map))
@@ -590,51 +594,210 @@ def _build_query_context(document_id: int, query: str, model_name: str, ablation
                                          node_ids=scope, query_embedding=query_embedding)
         scoped = lexical_semantic_rerank(query, scoped, top_k=config.CONTEXT_PASSAGES)
         for res in scoped:
-            meta = res["metadata"]
-            page = meta.get("start_page")
-            page_str = f", s.{page}" if page and page != -1 else ""
-            block = f"--- Pasaj ({meta.get('path', 'Genel')}{page_str}) ---\n{res['content']}"
+            block = _passage_block(res, f"{slabel}Pasaj")
             t = calculate_approx_tokens(block)
-            if current_token_count + t <= budget:
+            if tokens + t <= budget:
                 context_blocks.append(block)
-                current_token_count += t
+                tokens += t
             else:
                 break
-        trace.append(f"🔎 **Kapsam-içi arama:** {len(scope)} düğüm (yapısal {sorted(structural_roots) or '-'} + ısı {heatmap_top} + özet {sorted(abstract_ids) or '-'}) → {len(scoped)} pasaj bağlama alındı.")
+        trace.append(f"🔎 **{tp}Kapsam-içi arama:** {len(scope)} düğüm (yapısal {sorted(structural_roots) or '-'} + ısı {heatmap_top} + özet {sorted(abstract_ids) or '-'}) → {len(scoped)} pasaj bağlama alındı.")
 
     # 3c. Tam global fallback: ne yapısal hedef ne ısı sinyali varsa
     if not context_blocks:
-        trace.append("🔍 **Global ChromaDB okuması (kapsam yok)...**")
+        trace.append(f"🔍 **{tp}Global ChromaDB okuması (kapsam yok)...**")
         for idx, res in enumerate(reranked_hits):
-            meta = res["metadata"]
-            page = meta.get("start_page")
-            page_str = f", s.{page}" if page and page != -1 else ""
-            block = f"--- Semantik Parça #{idx + 1} ({meta.get('path', 'Genel')}{page_str}) ---\n{res['content']}"
+            block = _passage_block(res, f"{slabel}Semantik Parça #{idx + 1}")
             t = calculate_approx_tokens(block)
-            if current_token_count + t <= budget:
+            if tokens + t <= budget:
                 context_blocks.append(block)
-                current_token_count += t
+                tokens += t
             else:
                 break
 
-    fallback_triggered = not descent_ok
-    trace.append(f"📊 **Context Economy:** {current_token_count} / {budget} yaklaşık token.")
+    return {"has_nodes": True, "blocks": context_blocks, "tokens": tokens,
+            "structural_roots": structural_roots, "heatmap_top": heatmap_top,
+            "heatmap_scores": heatmap_scores, "descent_ok": descent_ok}
 
-    # ==========================================
-    # 4. Sentez (alıntılı, grounding; Self-NLI kaldırıldı)
-    # ==========================================
-    qa_prompt = _synthesis_prompt(query, "\n\n".join(context_blocks))
+
+def _build_query_context(document_id: int, query: str, model_name: str, ablation: str = None):
+    """
+    TEK belge: çekirdek retrieval (`_gather_doc_context`) + alıntılı sentez prompt'u kurar.
+    Döner: (qa_prompt, meta, extractive). ablation="flat_rag" → ağaç/descent kapalı saf RAG (ölçüm).
+    """
+    ablation = ablation or config.ABLATION
+    trace: List[str] = []
+    query_embedding = db_manager.embedder.embed_query(query)
+
+    # ABLATION: saf RAG (ağaç/descent kapalı) — global pasajlarla doğrudan sentez.
+    if ablation == "flat_rag":
+        semantic_raw = db_manager.query_chroma(document_id, query, top_k=config.SCOPED_TOP_K,
+                                               query_embedding=query_embedding)
+        scored_hits = lexical_semantic_rerank(query, semantic_raw, top_k=config.SCOPED_TOP_K)
+        heatmap_scores = _densify_heatmap(scored_hits)
+        trace.append(f"🔥 **Semantik Isı Haritası:** {len(heatmap_scores)} düğüm pozitif eşleşme aldı.")
+        return _flat_rag_context(query, scored_hits, heatmap_scores, trace)
+
+    doc = _gather_doc_context(document_id, query, model_name, query_embedding,
+                              config.TOKEN_BUDGET, trace)
+    if not doc["has_nodes"]:
+        raise HTTPException(status_code=404, detail="Dokümana ait TOC ağacı bulunamadı.")
+
+    trace.append(f"📊 **Context Economy:** {doc['tokens']} / {config.TOKEN_BUDGET} yaklaşık token.")
+    qa_prompt = _synthesis_prompt(query, "\n\n".join(doc["blocks"]))
+    structural_roots = doc["structural_roots"]
     # UI vurgusu: yapısal hedefler varsa onları, yoksa ısı-zirvesini göster.
-    selected = sorted(structural_roots) if structural_roots else sorted(heatmap_top)
+    selected = sorted(structural_roots) if structural_roots else sorted(doc["heatmap_top"])
     meta = {
         "selected_node_ids": selected,
-        "execution_policy": "Recursive Descent" if descent_ok else "Isı-Kapsamlı Fallback",
-        "fallback_triggered": fallback_triggered,
-        "context_tokens": current_token_count,
-        "heatmap_scores": heatmap_scores,
+        "execution_policy": "Recursive Descent" if doc["descent_ok"] else "Isı-Kapsamlı Fallback",
+        "fallback_triggered": not doc["descent_ok"],
+        "context_tokens": doc["tokens"],
+        "heatmap_scores": doc["heatmap_scores"],
         "trace": trace,
     }
-    return qa_prompt, meta, _extractive_answer(context_blocks)
+    return qa_prompt, meta, _extractive_answer(doc["blocks"])
+
+
+# ==========================================================================
+# Faz 5.5: Soru yoğunlaştırma (sohbet) + Çapraz-belge routing
+# ==========================================================================
+
+def _resolve_document_ids(payload: "QueryRequest") -> List[int]:
+    """document_ids öncelikli (sıra korunarak tekilleştirilir); yoksa document_id; ikisi de yoksa 400."""
+    if payload.document_ids:
+        return list(dict.fromkeys(payload.document_ids))
+    if payload.document_id is not None:
+        return [payload.document_id]
+    raise HTTPException(status_code=400, detail="document_id veya document_ids gerekli.")
+
+
+def _condense_prompt(query: str, history: List[Dict[str, str]]) -> str:
+    convo = "\n".join(f"{h.get('role', '?')}: {h.get('content', '')}" for h in history[-6:])
+    return f"""Aşağıda bir sohbet geçmişi ve kullanıcının son sorusu var. Son soru önceki
+konuşmaya gönderme yapıyor olabilir ("peki o ne işe yarar?" gibi). Görevin: son soruyu,
+geçmişe bakmadan tek başına anlaşılabilecek BAĞIMSIZ tek bir soruya dönüştürmek.
+Yeni bilgi ekleme, yalnızca gerekli bağlamı yerine koy. SADECE yeniden yazılmış soruyu döndür.
+
+SOHBET GEÇMİŞİ:
+{convo}
+
+SON SORU:
+"{query}"
+
+BAĞIMSIZ SORU:"""
+
+
+def _condense_question(model_name: str, query: str, history: Optional[List[Dict[str, str]]]) -> str:
+    """
+    Takip sorusunu (history varsa) tek ucuz LLM çağrısıyla bağımsız soruya çevirir.
+    Yedek: history yoksa veya çağrı patlarsa/boş dönerse ham soru (dayanıklılık).
+    """
+    if not history:
+        return query
+    try:
+        raw = get_llm(model_name).generate(_condense_prompt(query, history), temperature=0.0)
+        out = strip_think(raw or "").strip().strip('"')
+        return out or query
+    except Exception:
+        return query
+
+
+def _doc_summary(document_id: int) -> str:
+    """Belgenin kısa tanıtımı (kök düğüm özetleri) — belge seçimi frontier'ı için."""
+    roots = db_manager.get_children(document_id, None)
+    parts = [((r.get("summary") or r.get("heading") or "").strip()) for r in roots[:5]]
+    return " · ".join(p for p in parts if p)[:400]
+
+
+def _doc_selection_prompt(query: str, docs: List[Dict[str, Any]]) -> str:
+    lines = [f"[ID:{d['id']}] {d['filename']}\n    özet: {d['summary']}" for d in docs]
+    return f"""Birden fazla belge var. Kullanıcı sorusunu yanıtlamak için hangi belge(ler)e
+bakmak gerektiğine karar ver. İlgili TÜM belgeleri seç; karşılaştırma sorularında birden
+çok belge seç. Hiçbiri açıkça alakasız değilse hepsini seçmek güvenlidir.
+
+BELGELER:
+{chr(10).join(lines)}
+
+SORU:
+"{query}"
+
+SADECE şu JSON'u döndür, başka metin ekleme:
+{{"documents": [id, ...]}}"""
+
+
+def _select_documents(model_name: str, query: str, docs: List[Dict[str, Any]]) -> List[int]:
+    """Çapraz-belge sıfırıncı seviye: ilgili belge(ler)i seçer. Yedek: tüm belgeler."""
+    all_ids = [d["id"] for d in docs]
+    if len(docs) <= 1:
+        return all_ids
+    try:
+        raw = get_llm(model_name).generate(_doc_selection_prompt(query, docs), temperature=0.0)
+        data = json.loads(clean_json_response(raw))
+        chosen = _valid_ids(data.get("documents"), set(all_ids))
+        return chosen or all_ids
+    except Exception:
+        return all_ids
+
+
+def _build_multi_doc_context(document_ids: List[int], query: str, model_name: str):
+    """
+    ÇAPRAZ-BELGE: (1) belge seçimi (sıfırıncı seviye), (2) seçilen her belge için çekirdek
+    retrieval'ı (`_gather_doc_context`) bölünmüş bütçeyle koş, (3) blokları birleştir → tek sentez.
+    Alıntılar belge adıyla etiketlenir (karşılaştırma sorularında atıf netliği).
+    """
+    trace: List[str] = []
+    docs_meta = {d["id"]: d["filename"] for d in db_manager.get_documents()}
+    docs = []
+    for did in document_ids:
+        if db_manager.get_document_nodes(did):
+            docs.append({"id": did, "filename": docs_meta.get(did, f"Belge {did}"),
+                         "summary": _doc_summary(did)})
+    if not docs:
+        raise HTTPException(status_code=404, detail="Seçili belgelerde TOC ağacı bulunamadı.")
+
+    selected = _select_documents(model_name, query, docs)
+    sel_names = [d["filename"] for d in docs if d["id"] in selected]
+    trace.append(f"📚 **Belge seçimi:** {len(docs)} belgeden {len(selected)} seçildi → {sel_names}.")
+
+    query_embedding = db_manager.embedder.embed_query(query)
+    per_doc_budget = max(400, config.TOKEN_BUDGET // max(1, len(selected)))
+    all_blocks: List[str] = []
+    total_tokens = 0
+    any_descent = False
+    for did in selected:
+        label = docs_meta.get(did, f"Belge {did}")
+        doc = _gather_doc_context(did, query, model_name, query_embedding,
+                                  per_doc_budget, trace, source_label=label)
+        all_blocks.extend(doc["blocks"])
+        total_tokens += doc["tokens"]
+        any_descent = any_descent or doc["descent_ok"]
+
+    trace.append(f"📊 **Context Economy (çapraz-belge):** {total_tokens} / {config.TOKEN_BUDGET} yaklaşık token.")
+    qa_prompt = _synthesis_prompt(query, "\n\n".join(all_blocks))
+    meta = {
+        # Çok-belge: node_id'ler belgeler arası çakıştığından UI ısı/seçim vurgusu bilinçli boş.
+        "selected_node_ids": [],
+        "execution_policy": f"Çapraz-Belge ({len(selected)} belge)",
+        "fallback_triggered": not any_descent,
+        "context_tokens": total_tokens,
+        "heatmap_scores": {},
+        "trace": trace,
+    }
+    return qa_prompt, meta, _extractive_answer(all_blocks)
+
+
+def _prepare_context(payload: QueryRequest):
+    """Ortak: soru yoğunlaştırma (history) + tek/çok belge yönlendirme. (qa_prompt, meta, extractive)."""
+    doc_ids = _resolve_document_ids(payload)
+    effective_query = _condense_question(payload.model_name, payload.query, payload.history)
+    if len(doc_ids) == 1:
+        result = _build_query_context(doc_ids[0], effective_query, payload.model_name, payload.ablation)
+    else:
+        result = _build_multi_doc_context(doc_ids, effective_query, payload.model_name)
+    if effective_query != payload.query:
+        result[1]["trace"].insert(0, f"📝 **Soru yoğunlaştırıldı:** '{effective_query}'")
+    return result
 
 
 @app.post("/api/query")
@@ -642,7 +805,7 @@ def query_aegis(payload: QueryRequest):
     """Tam yanıt (JSON): boru hattı + tek seferde sentez."""
     if not check_ollama_status():
         raise HTTPException(status_code=503, detail="Yerel Ollama servisine bağlanılamadı.")
-    qa_prompt, meta, extractive = _build_query_context(payload.document_id, payload.query, payload.model_name, payload.ablation)
+    qa_prompt, meta, extractive = _prepare_context(payload)
     try:
         candidate = get_llm(payload.model_name).generate(qa_prompt).strip()
         answer = candidate if candidate else extractive   # boş yanıt → extractive yedek
@@ -661,7 +824,7 @@ def query_aegis_stream(payload: QueryRequest):
     """
     if not check_ollama_status():
         raise HTTPException(status_code=503, detail="Yerel Ollama servisine bağlanılamadı.")
-    qa_prompt, meta, extractive = _build_query_context(payload.document_id, payload.query, payload.model_name, payload.ablation)
+    qa_prompt, meta, extractive = _prepare_context(payload)
 
     llm = get_llm(payload.model_name)
 

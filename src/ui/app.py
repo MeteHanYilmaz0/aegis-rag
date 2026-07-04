@@ -324,10 +324,20 @@ with st.sidebar:
             
     if documents:
         doc_options = {doc["filename"]: doc["id"] for doc in documents}
-        selected_doc_name = st.selectbox("Sorgulanacak Belge", options=list(doc_options.keys()))
-        selected_doc_id = doc_options[selected_doc_name]
-        
-        if st.button("🗑️ Belgeyi Sistemden Sil", use_container_width=True):
+        # Çapraz-belge (Faz 5.5): birden çok belge seçilirse sorgu her ikisinde de yürür.
+        selected_doc_names = st.multiselect(
+            "Sorgulanacak Belge(ler)",
+            options=list(doc_options.keys()),
+            default=list(doc_options.keys())[:1],
+            help="Birden çok belge seçersen sistem çapraz-belge yönlendirme yapar (karşılaştırma)."
+        )
+        selected_doc_ids = [doc_options[n] for n in selected_doc_names]
+        # Sol TOC ağacı + silme için birincil (ilk seçili) belge.
+        selected_doc_id = selected_doc_ids[0] if selected_doc_ids else None
+        if len(selected_doc_ids) > 1:
+            st.caption(f"🔀 Çapraz-belge modu: {len(selected_doc_ids)} belge birlikte sorgulanacak.")
+
+        if selected_doc_id and st.button("🗑️ Birincil Belgeyi Sistemden Sil", use_container_width=True):
             with st.spinner("Belge siliniyor..."):
                 try:
                     del_res = requests.delete(f"{BACKEND_URL}/api/documents/{selected_doc_id}")
@@ -341,6 +351,7 @@ with st.sidebar:
     else:
         st.info("Sistemde henüz yüklenmiş bir belge yok.")
         selected_doc_id = None
+        selected_doc_ids = []
 
 # Ana Başlıklar
 st.markdown('<h1 class="gradient-text">🛡️ Aegis RAG Arayüzü</h1>', unsafe_allow_html=True)
@@ -475,10 +486,17 @@ with main_col_right:
         user_query = st.chat_input("Belge hakkında araştırma sorusu yazın...")
         
         if user_query:
+            # Sohbet geçmişi (bu turdan ÖNCEki mesajlar) → soru yoğunlaştırma için gönderilir.
+            history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
             st.session_state.messages.append({"role": "user", "content": user_query})
             st.markdown(f'<div class="chat-bubble-user">👤 <strong>Siz:</strong><br>{user_query}</div>', unsafe_allow_html=True)
 
-            payload = {"document_id": selected_doc_id, "query": user_query, "model_name": selected_model}
+            payload = {"query": user_query, "model_name": selected_model, "history": history}
+            # Tek belge → document_id (geriye uyumlu); çok belge → document_ids (çapraz-belge).
+            if len(selected_doc_ids) > 1:
+                payload["document_ids"] = selected_doc_ids
+            else:
+                payload["document_id"] = selected_doc_id
             meta_box = {"meta": None}
 
             def stream_answer():
