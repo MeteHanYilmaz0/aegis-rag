@@ -210,6 +210,7 @@ st.markdown(custom_css, unsafe_allow_html=True)
 # 1. Sunucu Sağlık Kontrolü
 backend_online = False
 ollama_online = False
+llm_provider = "ollama"
 models = []
 health_error_message = None
 
@@ -219,6 +220,7 @@ try:
         backend_online = True
         health_data = health_response.json()
         ollama_online = health_data.get("ollama_connected", False)
+        llm_provider = health_data.get("llm_provider", "ollama")
         models = health_data.get("available_models", [])
 except Exception as e:
     backend_online = False
@@ -240,10 +242,12 @@ with st.sidebar:
             st.markdown('<div class="status-badge status-offline">🔴 Backend Hata</div>', unsafe_allow_html=True)
             
     with status_cols[1]:
+        # Sağlayıcı-duyarlı rozet: ollama'da "/api/tags" kontrolü; openai_compat'ta erişilebilir kabul.
+        llm_label = "Ollama" if llm_provider == "ollama" else "LLM"
         if ollama_online:
-            st.markdown('<div class="status-badge status-online">🟢 Ollama OK</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="status-badge status-online">🟢 {llm_label} OK</div>', unsafe_allow_html=True)
         else:
-            st.markdown('<div class="status-badge status-offline">🔴 Ollama Hata</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="status-badge status-offline">🔴 {llm_label} Hata</div>', unsafe_allow_html=True)
             
     st.markdown("---")
     

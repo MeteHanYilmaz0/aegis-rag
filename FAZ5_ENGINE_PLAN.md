@@ -1,14 +1,23 @@
 # FAZ 5 — Aegis Engine: Parser- ve Model-Agnostik Belge Sohbet Motoru
 
-> **İLERLEME (2026-07-04):** ✅ 5.1 (sözleşmeler) · ✅ 5.3 (retrieval tabanı) · ✅ 5.2 (dayanıklılık)
-> · ✅ 5.4 (ablation) · ✅ 5.5 (çok-belge + sohbet) tamam ve commit'li (54 test geçiyor).
-> **KALAN: 5.6 (servisleşme), Faz 6 (paper).** Detaylar hafızada (`project-roadmap`). Aşağıdaki §5.6/§9'dan devam.
+> **İLERLEME (2026-07-05):** ✅ 5.1 (sözleşmeler) · ✅ 5.3 (retrieval tabanı) · ✅ 5.2 (dayanıklılık)
+> · ✅ 5.4 (ablation) · ✅ 5.5 (çok-belge + sohbet) · ✅ 5.6 (servisleşme/sertleştirme) tamam ve
+> commit'li (66 test geçiyor). **Faz 5 BİTTİ. KALAN: Faz 6 (paper).** Detaylar hafızada
+> (`project-roadmap`). Aşağıdaki §9'dan devam.
 >
 > **5.5 notu:** Soru yoğunlaştırma (`history` → bağımsız soru, ucuz LLM, ham-soru yedeği),
 > çapraz-belge routing (`document_ids` → belge-seçim sıfırıncı seviyesi → seçilen her belge için
 > bölünmüş bütçeyle `_gather_doc_context`), UI çoklu-seçim + geçmiş gönderimi. Tek-belge yolu,
 > paylaşılan `_gather_doc_context` çekirdeğine indirildi (drift yok, davranış korundu). Uyarı:
 > çok-belge modunda UI ısı/seçim vurgusu bilinçli boş (node_id'ler belgeler arası çakışır).
+>
+> **5.6 notu:** Güvenlik (dosya-adı sanitize/path-traversal, `MAX_UPLOAD_MB`, CORS config'ten
+> yerel UI'ye daraltıldı), `UPLOAD_STATUS` TTL temizliği, upload async okuma (`await file.read()`,
+> event loop bloklanmaz), **sağlayıcı-duyarlı kapı+health** (openai_compat'ta Ollama gerekmez —
+> incelemede işaretlenen motor-ihlali giderildi), `pyproject.toml` + `aegis serve|index|bench`
+> konsol komutları (`pip install -e .` doğrulandı), `docs/INTEGRATION.md`. Async tam-httpx REDDEDİLDİ
+> (kararlı gerekçe): sync `def` endpoint'ler zaten FastAPI thread havuzunda paralel; LLM yığınını
+> async'e çevirmek her yere yayılan, canlı-model olmadan doğrulanamayan riskli bir yeniden-yazımdı.
 
 > **Bu belge, uygulayıcı agent (Opus) için kendi kendine yeterli bir iş planıdır.**
 > Mevcut mimariyi anlamak için önce `CLAUDE.md` ve `project_brain.md` (§6-7) okunmalıdır.

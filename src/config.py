@@ -91,3 +91,13 @@ EMBED_TIMEOUT = 30
 # Modelleri RAM'de sıcak tut (bge-m3 ↔ qwen3 takası/yeniden-yükleme thrashing'ini azaltır).
 # 16GB'da iki model birlikte sığmazsa Ollama yine takas eder; o durumda kısalt veya -1 dene.
 OLLAMA_KEEP_ALIVE = os.getenv("AEGIS_OLLAMA_KEEP_ALIVE", "30m")
+
+# --- Servis / sertleştirme (Faz 5.6) ---
+# CORS izinli origin(ler); virgülle ayrılır. "*" tümüne izin verir (yalnız güvenli/yerel ağda).
+# Varsayılan yalnız yerel Streamlit UI. allow_credentials ile "*" tarayıcıda geçersizdir; bu
+# yüzden açık origin listesi hem güvenli hem doğru.
+CORS_ORIGINS = os.getenv("AEGIS_CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501")
+# Yükleme boyut sınırı (path-traversal sanitize ile birlikte temel sertleştirme).
+MAX_UPLOAD_MB = int(os.getenv("AEGIS_MAX_UPLOAD_MB", "100"))
+# Bitmiş (completed/failed) yükleme durumları bu süre sonra bellekten düşer (TTL, saniye).
+UPLOAD_STATUS_TTL_S = int(os.getenv("AEGIS_UPLOAD_STATUS_TTL_S", "3600"))

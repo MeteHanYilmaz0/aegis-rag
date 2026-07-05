@@ -30,6 +30,12 @@ streamlit run src/ui/app.py          # http://localhost:8501
 
 # Her şeyi tek tıkla (Windows): Ollama + backend + UI ayrı pencerelerde
 run_aegis.bat
+
+# Paket olarak (Faz 5.6): pip ile kur, konsol komutlarını kullan
+pip install -e .                     # veya: pip install -e .[docling]
+aegis serve                          # API (config.BACKEND_PORT, varsayılan 8002)
+aegis index belge.pdf                # bir belgeyi offline indeksle (backend gerekmez)
+aegis bench --ablation               # Aegis vs saf RAG raporu (backend ayakta olmalı)
 ```
 
 ### Test ve Benchmark
@@ -74,6 +80,9 @@ Tek dosyalık Streamlit. Sol sütun: ısı haritalı/seçili-düğüm vurgulu TO
 - **Port**: Kod her yerde **8002** kullanır (`app.py`, `run_aegis.bat`). README'deki 8000 eskidir. `127.0.0.1` bilinçli olarak `localhost` yerine sabitlenmiştir (IPv6 çakışması geçmişi — bkz. `project_brain.md`).
 - **`project_brain.md`** projenin merkezî hafızasıdır: tasarım kararları, çözülmüş üretim hataları ve yol haritası burada tutulur. Mimari değişikliklerde güncel tutulmalıdır.
 - **Git yok**: Proje versiyon kontrolünde değildir; bu yüzden geçmişte kök ve `aegis-rag/` altında **ayrışmış kopyalar** oluştu (temizlendi). Dosya kaybı riski yüksektir — `git init` önerilir.
-- **Eşzamanlılık**: `DBManager` tek SQLite bağlantısını (`check_same_thread=False`) tüm thread'lerde paylaşır; eşzamanlı yazma/okumada kilit riski vardır.
+- **Eşzamanlılık (Faz 5.6)**: Sorgu endpoint'leri bilinçli **sync `def`**'tir → FastAPI onları thread havuzunda koşar, 2 eşzamanlı sorgu birbirini bloklamaz (yavaş kısım = LLM çağrıları paraleldir). Tam-async httpx'e geçiş **bilinçli reddedildi** (LLM yığınına yayılan riskli yeniden-yazım, canlı-model olmadan doğrulanamaz). Upload async'tir (`await file.read()`). `DBManager` tek SQLite bağlantısını (`check_same_thread=False`) paylaşır; kısa okuma/yazmalar + `_write_lock` ile idare edilir (plan gereği aiosqlite ertelendi).
+- **Sağlayıcı-duyarlı kapı (Faz 5.6)**: `check_ollama_status`/`/api/health` yalnız `LLM_PROVIDER=ollama`'da `/api/tags` kontrolü yapar; `openai_compat`'ta (vLLM/LM Studio) kapı atlanır (aksi halde Ollama çalışmasa bile sağlıklı kurulum 503 alırdı = motor iddiasının ihlali). Çökmeler dayanıklılık merdiveni + extractive yedekle karşılanır.
+- **Yükleme güvenliği (Faz 5.6)**: dosya adı `_sanitize_display_name` ile path-traversal'a karşı temizlenir (yalnız taban ad; DB'de `filename`), diske uuid-önekli `stored_name` ile yazılır (çakışma yok), DB satırı **id ile** güncellenir. `MAX_UPLOAD_MB` sınırı + `UPLOAD_STATUS` TTL temizliği (`_prune_upload_status`). CORS varsayılanı yerel UI origin'leri (`AEGIS_CORS_ORIGINS`).
+- **Paketleme (Faz 5.6)**: `pyproject.toml` → `pip install -e .` + `aegis serve|index|bench` konsol komutları (`src/cli.py`). `src/` PEP 420 namespace paketi (init yok). Docling `extras`: `pip install -e .[docling]`. Şirket entegrasyon rehberi: `docs/INTEGRATION.md`.
 - **Sabitler `src/config.py`'de toplanmıştır** (model adları, token bütçesi, rerank ağırlıkları, top_k, timeout'lar, ağaç parametreleri). `AEGIS_*` ortam değişkenleriyle ezilebilir. Yeni sabit eklerken buraya koy. Varsayılan LLM `qwen3:8b` (thinking kapalı — `config.LLM_THINKING`).
 - **Embedding:** `db_manager.OllamaEmbedder` fail-fast (Ollama yoksa sessizce yedeklenmez, hata fırlatır) ve nomic için `search_query:`/`search_document:` ön-eki uygular. ChromaDB koleksiyonu **cosine** uzaylıdır; eski L2 koleksiyon bulunursa otomatik yeniden oluşturulur (belgeleri yeniden indekslemek gerekir).

@@ -2,6 +2,7 @@ import os
 import re
 import math
 import json
+import time
 import shutil
 import tempfile
 import requests
@@ -20,13 +21,15 @@ from src.engine.rerank import rerank as engine_rerank
 
 app = FastAPI(title="Aegis RAG API", description="Frontier Systems-Oriented Hybrid RAG Backend with Context Economy and Execution Policy")
 
-# In-memory progress tracking for document uploads
+# In-memory progress tracking for document uploads (job_id → durum sözlüğü + _finished_at TTL için)
 UPLOAD_STATUS = {}
 
-# CORS izinleri
+# CORS izinleri: varsayılan yalnız yerel UI (config'ten; "*" yalnız açıkça istenirse).
+_cors_origins = (["*"] if config.CORS_ORIGINS.strip() == "*"
+                 else [o.strip() for o in config.CORS_ORIGINS.split(",") if o.strip()])
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -48,7 +51,14 @@ class QueryRequest(BaseModel):
     history: Optional[List[Dict[str, str]]] = None   # önceki sohbet turları (soru yoğunlaştırma)
 
 def check_ollama_status() -> bool:
-    """Ollama servisinin ayakta olup olmadığını kontrol eder."""
+    """
+    Yerel LLM sağlayıcısına erişilebilir mi? Yalnız `ollama` sağlayıcısında hızlı `/api/tags`
+    kontrolü yapılır; `openai_compat` (vLLM/LM Studio/llama.cpp) vb.'de kapı ATLANIR — aksi halde
+    Ollama çalışmasa bile sağlıklı bir openai_compat kurulumu 503 alırdı (motor iddiasının ihlali).
+    Çökme durumları zaten dayanıklılık merdiveni + extractive yedekle karşılanır.
+    """
+    if (config.LLM_PROVIDER or "ollama").lower() != "ollama":
+        return True
     try:
         response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=config.OLLAMA_HEALTH_TIMEOUT)
         return response.status_code == 200
@@ -82,20 +92,28 @@ def lexical_semantic_rerank(query: str, candidates: List[Dict[str, Any]], top_k:
 
 @app.get("/api/health")
 def health_check():
-    """Sistem sağlığı ve bağımlılıkların durumunu döner."""
+    """Sistem sağlığı + LLM sağlayıcısı durumu. Sağlayıcı-duyarlı (ollama vs openai_compat)."""
+    provider = (config.LLM_PROVIDER or "ollama").lower()
     ollama_ok = False
     models = []
-    try:
-        response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=config.OLLAMA_HEALTH_TIMEOUT)
-        if response.status_code == 200:
-            ollama_ok = True
-            models = [m["name"] for m in response.json().get("models", [])]
-    except Exception:
-        pass
-            
+    if provider == "ollama":
+        try:
+            response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=config.OLLAMA_HEALTH_TIMEOUT)
+            if response.status_code == 200:
+                ollama_ok = True
+                models = [m["name"] for m in response.json().get("models", [])]
+        except Exception:
+            pass
+    else:
+        # openai_compat vb.: `/api/tags` yok. Sağlayıcı erişilebilir kabul edilir; ayrıntılı
+        # teşhis `/api/health/probe` ile yapılır. Model listesi olarak yapılandırılmış model verilir.
+        ollama_ok = True
+        models = [config.LLM_MODEL]
+
     return {
         "status": "healthy",
-        "ollama_connected": ollama_ok,
+        "llm_provider": provider,
+        "ollama_connected": ollama_ok,   # geriye uyumlu anahtar (UI rozeti); provider!=ollama'da erişilebilirlik
         "available_models": models
     }
 
@@ -152,7 +170,39 @@ def get_document_toc(document_id: int):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-def process_uploaded_document(job_id: str, filename: str, temp_path: str, temp_dir: str):
+ALLOWED_EXTENSIONS = (".pdf", ".md", ".txt")
+
+
+def _sanitize_display_name(filename: str) -> str:
+    """
+    Path traversal savunması: dizin bileşenlerini (`../`, `C:\\...`, `/`) at, yalnız taban adı
+    tut, tehlikeli karakterleri sadeleştir. Baştaki noktalar (gizli/uzantısız) temizlenir.
+    Uzantı korunur (izin listesi upload endpoint'inde ayrıca doğrulanır).
+    """
+    base = os.path.basename(filename or "")
+    base = base.replace("\\", "").replace("/", "")          # kalan ayraçlar
+    base = re.sub(r"[^\w.\-]", "_", base, flags=re.UNICODE)   # güvenli küme (harf/rakam/._-)
+    base = base.lstrip(".")                                   # ".htaccess" / ".." → gövde
+    return base or "belge"
+
+
+def _prune_upload_status(now: float = None, ttl: int = None):
+    """Bitmiş (completed/failed) job'ları TTL sonrası bellekten düşürür (sınırsız birikimi önler)."""
+    now = now if now is not None else time.time()
+    ttl = ttl if ttl is not None else config.UPLOAD_STATUS_TTL_S
+    for jid in [j for j, s in list(UPLOAD_STATUS.items())
+                if s.get("_finished_at") and (now - s["_finished_at"]) > ttl]:
+        UPLOAD_STATUS.pop(jid, None)
+
+
+def _finish_status(job_id: str, status: dict):
+    """Bitmiş job durumunu TTL damgasıyla yazar."""
+    status["_finished_at"] = time.time()
+    UPLOAD_STATUS[job_id] = status
+
+
+def process_uploaded_document(job_id: str, display_name: str, stored_name: str,
+                              temp_path: str, temp_dir: str):
     UPLOAD_STATUS[job_id] = {
         "status": "processing",
         "stage": "parsing_pdf",
@@ -161,10 +211,10 @@ def process_uploaded_document(job_id: str, filename: str, temp_path: str, temp_d
         "percentage": 0.0,
         "message": "PDF dosyasının sayfa yapısı analiz ediliyor..."
     }
-    
+
     try:
-        file_ext = os.path.splitext(filename)[1].lower()
-        
+        file_ext = os.path.splitext(display_name)[1].lower()
+
         # Progress callback for parser
         def parser_callback(current, total):
             UPLOAD_STATUS[job_id] = {
@@ -205,30 +255,31 @@ def process_uploaded_document(job_id: str, filename: str, temp_path: str, temp_d
                 "message": f"ChromaDB veritabanı oluşturuluyor: {current}/{total} paragraf vektörleştirildi (%{round((current / total) * 100, 1)})"
             }
             
-        document_id = db_manager.add_document(filename, temp_path, toc_nodes, progress_callback=db_callback)
-        
-        # Move temp file to uploads directory
+        document_id = db_manager.add_document(display_name, temp_path, toc_nodes, progress_callback=db_callback)
+
+        # Kalıcı konuma taşı: disk adı uuid önekli (stored_name) → çakışma yok; DB satırı id ile
+        # güncellenir (filename benzersiz olmayabilir).
         uploads_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploads"))
         os.makedirs(uploads_dir, exist_ok=True)
-        permanent_path = os.path.join(uploads_dir, filename)
+        permanent_path = os.path.join(uploads_dir, stored_name)
         if os.path.exists(temp_path):
             shutil.move(temp_path, permanent_path)
             cursor = db_manager.sqlite_conn.cursor()
-            cursor.execute("UPDATE documents SET file_path = ? WHERE filename = ?", (permanent_path, filename))
+            cursor.execute("UPDATE documents SET file_path = ? WHERE id = ?", (permanent_path, document_id))
             db_manager.sqlite_conn.commit()
-            
-        UPLOAD_STATUS[job_id] = {
+
+        _finish_status(job_id, {
             "status": "completed",
             "document_id": document_id,
-            "filename": filename,
+            "filename": display_name,
             "node_count": len(toc_nodes),
             "message": "Belge başarıyla yüklendi ve indekslendi."
-        }
+        })
     except Exception as e:
-        UPLOAD_STATUS[job_id] = {
+        _finish_status(job_id, {
             "status": "failed",
             "message": f"Dosya işleme hatası: {str(e)}"
-        }
+        })
     finally:
         try:
             shutil.rmtree(temp_dir)
@@ -237,19 +288,25 @@ def process_uploaded_document(job_id: str, filename: str, temp_path: str, temp_d
 
 @app.post("/api/documents/upload")
 async def upload_document(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
-    """PDF veya MD belge yükler, parse eder ve veritabanlarına kaydeder."""
-    filename = file.filename
-    file_ext = os.path.splitext(filename)[1].lower()
-    
-    if file_ext not in [".pdf", ".md", ".txt"]:
+    """PDF/MD/TXT belge yükler (sanitize + boyut sınırı), arka planda parse+indeksler."""
+    _prune_upload_status()
+    display_name = _sanitize_display_name(file.filename)   # path-traversal savunması
+    file_ext = os.path.splitext(display_name)[1].lower()
+
+    if file_ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Sadece PDF, Markdown (.md) veya Metin (.txt) dosyaları desteklenmektedir.")
 
+    # Async oku (event loop bloklanmasın) + boyut sınırı.
+    content = await file.read()
+    if len(content) > config.MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"Dosya çok büyük (sınır: {config.MAX_UPLOAD_MB} MB).")
+
+    stored_name = f"{uuid.uuid4().hex[:8]}_{display_name}"   # disk adı: çakışma önleme
     temp_dir = tempfile.mkdtemp()
-    temp_path = os.path.join(temp_dir, filename)
-    
+    temp_path = os.path.join(temp_dir, stored_name)
     try:
         with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            buffer.write(content)
     except Exception as e:
         try:
             shutil.rmtree(temp_dir)
@@ -258,15 +315,17 @@ async def upload_document(background_tasks: BackgroundTasks, file: UploadFile = 
         raise HTTPException(status_code=500, detail=f"Dosya kaydetme hatası: {str(e)}")
 
     job_id = str(uuid.uuid4())
-    background_tasks.add_task(process_uploaded_document, job_id, filename, temp_path, temp_dir)
-    
+    background_tasks.add_task(process_uploaded_document, job_id, display_name, stored_name, temp_path, temp_dir)
+
     return {"job_id": job_id}
 
 @app.get("/api/documents/upload/progress/{job_id}")
 def get_upload_progress(job_id: str):
+    _prune_upload_status()
     if job_id not in UPLOAD_STATUS:
         raise HTTPException(status_code=404, detail="İşlem bulunamadı.")
-    return UPLOAD_STATUS[job_id]
+    # TTL damgası dahili alan; istemciye sızdırma.
+    return {k: v for k, v in UPLOAD_STATUS[job_id].items() if k != "_finished_at"}
 
 # ==========================================================================
 # Faz 3: Recursive Descent Navigasyonu + Yaprak-içi Scoped Retrieval

@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegis-rag"
+version = "0.5.6"
+description = "Parser- ve model-agnostik, tamamen yerel çift-hatlı (yapısal + semantik) belge soru-cevap motoru"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Mete Han Yılmaz" }]
+keywords = ["rag", "retrieval", "pageindex", "ollama", "local-llm", "document-qa"]
+
+# Çekirdek motor bağımlılıkları (requirements.txt ile hizalı).
+dependencies = [
+    "fastapi==0.110.0",
+    "uvicorn==0.28.0",
+    "streamlit==1.32.0",
+    "chromadb==0.4.24",
+    "pymupdf==1.23.26",
+    "python-multipart==0.0.9",
+    "requests==2.31.0",
+    "pydantic==2.6.4",
+    "pandas==2.2.1",
+]
+
+[project.optional-dependencies]
+# "İyi kat" parser (alt-bölüm çözünürlüğü). Ağırdır (torch); kurulmazsa PyMuPDF fail-safe.
+docling = ["docling"]
+
+[project.scripts]
+aegis = "src.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/MeteHanYilmaz0/aegis-rag"
+
+# src/ altındaki namespace paketleri (PEP 420; __init__.py yok) keşfedilir.
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+namespaces = true
