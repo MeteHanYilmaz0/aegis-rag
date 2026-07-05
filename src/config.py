@@ -45,6 +45,10 @@ USE_LLM_SUMMARIES = os.getenv("AEGIS_USE_LLM_SUMMARIES", "true").lower() == "tru
 # Thinking modelleri (qwen3 vb.) düşünce çıktısını JSON/sentez yanıtına sızdırmasın.
 LLM_THINKING = False
 
+# Prompt dili (Faz 6.1 — İngilizce benchmark ön koşulu): "auto" (sorgu/metin dilinden
+# algıla), "tr" veya "en". Benchmark koşusunda AEGIS_LANG=en ile deterministik zorlanır.
+LANG = os.getenv("AEGIS_LANG", "auto")
+
 # --- ChromaDB / Retrieval ---
 CHROMA_COLLECTION = "aegis_rag_chunks"
 SEMANTIC_TOP_K = 10        # ChromaDB ham aday sayısı (global heatmap)
@@ -82,6 +86,11 @@ DESCENT_MIN_NODES = 25
 # Ablation (değerlendirme): "none" = tam motor; "flat_rag" = ağaç/descent kapalı, yalnız
 # global vektör top-k → sentez (saf RAG). Aegis vs saf RAG farkını ölçmek için (paper).
 ABLATION = os.getenv("AEGIS_ABLATION", "none")
+
+# Grounded-citation doğrulayıcı (Faz 6.3, deterministik/LLM'siz): bir sentez cümlesi, bağlam
+# pasajlarıyla karakter n-gram örtüşmesi bu eşiğin altındaysa "desteksiz" işaretlenir. Self-NLI
+# GERİ GELMEZ (testlerde güvenilmezdi) — bu tamamen deterministik bir değerlendirme aracıdır.
+GROUNDING_MIN_OVERLAP = float(os.getenv("AEGIS_GROUNDING_MIN_OVERLAP", "0.5"))
 
 # --- Zaman aşımları (saniye) ---
 OLLAMA_HEALTH_TIMEOUT = 2.5

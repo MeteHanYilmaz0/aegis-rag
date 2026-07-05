@@ -2,8 +2,9 @@
 
 > **İLERLEME (2026-07-05):** ✅ 5.1 (sözleşmeler) · ✅ 5.3 (retrieval tabanı) · ✅ 5.2 (dayanıklılık)
 > · ✅ 5.4 (ablation) · ✅ 5.5 (çok-belge + sohbet) · ✅ 5.6 (servisleşme/sertleştirme) tamam ve
-> commit'li (66 test geçiyor). **Faz 5 BİTTİ. KALAN: Faz 6 (paper).** Detaylar hafızada
-> (`project-roadmap`). Aşağıdaki §9'dan devam.
+> commit'li. **Faz 5 BİTTİ.** Faz 6 başladı: ✅ 6.1 (dil-adaptif prompt'lar) · ✅ 6.3 (grounded-
+> citation) tamam (87 test). **KALAN Faz 6: 6.2/6.4/6.5/6.6/6.7 — canlı ortam + dış veri seti +
+> çoklu model gerektirir (bkz. §9 ilerleme notu).** Detaylar hafızada (`project-roadmap`).
 >
 > **5.5 notu:** Soru yoğunlaştırma (`history` → bağımsız soru, ucuz LLM, ham-soru yedeği),
 > çapraz-belge routing (`document_ids` → belge-seçim sıfırıncı seviyesi → seçilen her belge için
@@ -193,9 +194,15 @@ Motorun kalitesi modele değil kendine dayansın diye **model-gerektirmeyen** iy
 
 Hedef: standart benchmark'larda (FinanceBench + QASPER benzeri yapı-ağırlıklı set + kendi Türkçe set) tamamen yerel, 16GB donanımda frontier'a yakın doğruluk; arXiv preprint + workshop/industry-track paper. İddia "PageIndex'i geçtik" DEĞİL, "frontier doğruluğunun %X'i sıfır bulut maliyetiyle" olmalıdır.
 
-1. **Dil-adaptif prompt'lar** (ön koşul): descent/sentez/özet prompt'ları `config.LANG` veya sorgu-dili algılamayla TR/EN; İngilizce benchmark bunsuz koşulamaz.
+> **İLERLEME (2026-07-05):** ✅ 6.1 (dil-adaptif prompt'lar) · ✅ 6.3 (grounded-citation
+> doğrulayıcı) tamam ve commit'li (87 test). Bunlar Faz 6'nın **kod/offline** parçalarıydı.
+> **KALAN (senin canlı ortamını gerektirir):** 6.2 gerçek FinanceBench/QASPER indirme+harness,
+> 6.4 tablo-üçlü embed, 6.5 ölçekleme eğrisi (4B/8B/14B/32B modeller), 6.6 ablation zinciri
+> koşusu, 6.7 ilgili-çalışma okuma/yazma.
+
+1. ✅ **Dil-adaptif prompt'lar** (ön koşul): descent/sentez/özet/yoğunlaştırma/belge-seçim prompt'ları `src/engine/prompts.py`'de TR+EN toplandı; `config.LANG` ("tr"/"en") zorlar ya da "auto" sorgu/metin dilinden algılar (`detect_lang`, bağımsız sezgisel). TR şablonları birebir korundu → davranış değişmez. `AEGIS_LANG=en` benchmark için deterministik. Test: `tests/test_lang.py`.
 2. **Benchmark harness**: `aegis-bench`'e FinanceBench/QASPER yükleyici (soru+belge+altın cevap formatı); LLM-hakem yerine önce exact/substring + insan örneklem denetimi.
-3. **Grounded-citation doğrulayıcı** (deterministik, LLM'siz): sentez cümlelerinin bağlam pasajlarıyla n-gram örtüşmesi; desteksiz cümle işaretlenir/düşürülür. (Self-NLI geri GELMEZ — testlerde güvenilmezdi.)
+3. ✅ **Grounded-citation doğrulayıcı** (deterministik, LLM'siz): `src/engine/grounding.py` — sentez cümlelerinin bağlam pasajlarıyla karakter n-gram örtüşmesi (`check_grounding` → supported_ratio; `filter_unsupported` → desteksiz cümle işaretle/düşür). Self-NLI geri GELMEDİ. Test: `tests/test_grounding.py`. (NOT: canlı endpoint'e bağlanmadı — paper değerlendirme aracı; streaming'de cevap sunucuda birleşmediğinden asimetri + kanıtlanmış yol korunur.)
 4. **Tablo-QA güçlendirme**: tablo hücrelerini "satır başlığı | sütun başlığı | değer" üçlüsü olarak da embed et.
 5. **Ölçekleme eğrisi deneyi**: aynı seti qwen3 4B/8B/14B/32B ile koş; "doğruluk vs model boyutu" grafiği (düz eğri = kaliteyi sistem taşıyor tezinin kanıtı).
 6. **Ablation zinciri** (5.4 üstüne): saf RAG → +ağaç → +çift-hat → +ısı-ata-yayılımı → tam sistem; her satır izole katkı + gecikme + RAM.

@@ -9,6 +9,7 @@ import chromadb
 from src import config
 from src.contracts.embedder import get_embedder, OllamaEmbedder  # OllamaEmbedder: geriye uyumlu re-export
 from src.contracts.llm import get_llm
+from src.engine import prompts
 
 # Projenin kök dizininde db klasörü oluşturma
 DB_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "db"))
@@ -128,12 +129,9 @@ class DBManager:
 
     def _llm_summary(self, content: str, heading: str) -> str:
         """LLM (sözleşme) ile tek cümlelik nesnel özet. Hata olursa istisna fırlatır (çağıran yedekler)."""
-        prompt = (
-            "Aşağıdaki bölümü tek cümlede, Türkçe ve nesnel biçimde özetle. "
-            "Sadece özeti yaz, başka açıklama ekleme.\n\n"
-            f"BAŞLIK: {heading}\n\nMETİN:\n{content[:2000]}"
-        )
-        text = self._summary_llm.generate(prompt).strip()
+        # Dil-adaptif (Faz 6.1): özet dili belge içeriğinden algılanır (config.LANG=auto).
+        lang = prompts.resolve_lang(f"{heading} {content[:400]}")
+        text = self._summary_llm.generate(prompts.summary(heading, content, lang)).strip()
         if not text:
             raise RuntimeError("Boş özet")
         return text

@@ -18,6 +18,7 @@ from src.parser.toc_extractor import TOCExtractor
 from src.database.db_manager import DBManager
 from src.contracts.llm import get_llm, strip_think
 from src.engine.rerank import rerank as engine_rerank
+from src.engine import prompts
 
 app = FastAPI(title="Aegis RAG API", description="Frontier Systems-Oriented Hybrid RAG Backend with Context Economy and Execution Policy")
 
@@ -332,34 +333,21 @@ def get_upload_progress(job_id: str):
 # ==========================================================================
 
 def _descent_prompt(query: str, frontier: List[Dict[str, Any]], heatmap: Dict[Any, float]) -> str:
+    # Dil-adaptif (Faz 6.1): etiketler + yönerge sorgu diline göre (config.LANG=auto→algıla).
+    lang = prompts.resolve_lang(query)
+    lab = prompts.LABELS[lang]
     # Adaptif: geniş seviyede (zayıf modeli boğmamak için) özetleri kısalt.
     summ_len = 100 if len(frontier) > 15 else 200
     lines = []
     for n in frontier:
         nid = n["id"]
         score = heatmap.get(nid, heatmap.get(str(nid)))
-        heat = f" [uyuşma %{score * 100:.0f}]" if score else ""
-        kind = "alt-başlıkları var" if not n.get("is_leaf") else "yaprak"
+        heat = f" [{lab['match']} %{score * 100:.0f}]" if score else ""
+        kind = lab["has_children"] if not n.get("is_leaf") else lab["leaf"]
         summary = (n.get("summary") or "").strip().replace("\n", " ")[:summ_len]
-        lines.append(f"[ID:{nid}] {n['heading']} ({kind}){heat}\n    özet: {summary}")
+        lines.append(f"[ID:{nid}] {n['heading']} ({kind}){heat}\n    {lab['summary']}: {summary}")
     tree_text = "\n".join(lines)
-    return f"""Sana bir belgenin bir seviyesindeki başlıklar (özetleriyle) ve bir kullanıcı sorusu verilecek.
-Görevin: soruyu yanıtlamak için hangi başlıklara İNMEK (descend; alt-başlıklarına bakmak) ve
-hangilerini doğrudan OKUMAK (select) gerektiğine karar vermektir.
-
-BAŞLIKLAR:
-{tree_text}
-
-KULLANICI SORUSU:
-"{query}"
-
-YÖNERGELER:
-1. Cevabın doğrudan içinde olabileceği başlıkları "select"e ekle.
-2. İlgili ama daha derine inilmesi gereken (alt-başlığı olan) başlıkları "descend"e ekle.
-3. Karşılaştırma/listeleme sorularında ilgili TÜM başlıkları seç.
-4. Hiçbiri ilgili değilse iki listeyi de boş bırak ve confidence "LOW" ver.
-5. SADECE şu JSON'u döndür, başka hiçbir metin ekleme:
-{{"select": [id, ...], "descend": [id, ...], "confidence": "HIGH|MEDIUM|LOW"}}"""
+    return prompts.descent(query, tree_text, lang)
 
 
 def _ask_descent(model_name: str, query: str, frontier: List[Dict[str, Any]], heatmap: Dict[Any, float]):
@@ -490,28 +478,17 @@ def _should_run_descent(nodes):
 
 
 def _synthesis_prompt(query: str, final_context: str) -> str:
-    return f"""Sana bir belgeden seçilmiş bağlam (özetler + pasajlar) ve bir soru verilecek.
-Görevin, YALNIZCA bağlamdaki bilgilere dayanarak soruyu Türkçe ve doğrudan yanıtlamak.
-
-BAĞLAM:
-{final_context}
-
-SORU:
-"{query}"
-
-KURALLAR:
-1. Sadece bağlamdaki gerçekleri kullan; bağlamda olmayan bir şeyi UYDURMA.
-2. Bilgi bağlamda yoksa açıkça "Belgede bu bilgi bulunmuyor." de.
-3. Atıf yaptığın yeri parantez içinde belirt (bölüm yolu ve varsa sayfa).
-4. Doğrudan cevabı yaz; "bağlama göre", "yönergelere göre" gibi meta-ifadeleri kullanma.
-"""
+    # Dil-adaptif (Faz 6.1): yanıt dili sorgu diline göre (İngilizce belge → İngilizce cevap).
+    return prompts.synthesis(query, final_context, prompts.resolve_lang(query))
 
 
 def _extractive_answer(context_blocks: List[str]) -> str:
     """LLM tamamen çökerse bile kullanıcı eli boş dönmesin — en iyi pasajlar."""
+    # Dil: sorgu yok; en iyi pasajların dilinden algıla (İngilizce belgede İngilizce başlık).
+    lang = prompts.resolve_lang(" ".join(context_blocks[:3])) if context_blocks else "tr"
     if context_blocks:
-        return "**(LLM yanıtı üretilemedi — belgeden ilgili bölümler)**\n\n" + "\n\n".join(context_blocks[:3])
-    return "Belgede bu soruyla ilgili bilgi bulunamadı."
+        return prompts.EXTRACTIVE_HEADER[lang] + "\n\n" + "\n\n".join(context_blocks[:3])
+    return prompts.EXTRACTIVE_EMPTY[lang]
 
 
 def _densify_heatmap(scored_hits: List[Dict[str, Any]]) -> Dict[Any, float]:
@@ -733,18 +710,8 @@ def _resolve_document_ids(payload: "QueryRequest") -> List[int]:
 
 def _condense_prompt(query: str, history: List[Dict[str, str]]) -> str:
     convo = "\n".join(f"{h.get('role', '?')}: {h.get('content', '')}" for h in history[-6:])
-    return f"""Aşağıda bir sohbet geçmişi ve kullanıcının son sorusu var. Son soru önceki
-konuşmaya gönderme yapıyor olabilir ("peki o ne işe yarar?" gibi). Görevin: son soruyu,
-geçmişe bakmadan tek başına anlaşılabilecek BAĞIMSIZ tek bir soruya dönüştürmek.
-Yeni bilgi ekleme, yalnızca gerekli bağlamı yerine koy. SADECE yeniden yazılmış soruyu döndür.
-
-SOHBET GEÇMİŞİ:
-{convo}
-
-SON SORU:
-"{query}"
-
-BAĞIMSIZ SORU:"""
+    # Dil: takip sorusu + geçmişten algıla (config.LANG=auto).
+    return prompts.condense(query, convo, prompts.resolve_lang(query, convo))
 
 
 def _condense_question(model_name: str, query: str, history: Optional[List[Dict[str, str]]]) -> str:
@@ -770,19 +737,10 @@ def _doc_summary(document_id: int) -> str:
 
 
 def _doc_selection_prompt(query: str, docs: List[Dict[str, Any]]) -> str:
-    lines = [f"[ID:{d['id']}] {d['filename']}\n    özet: {d['summary']}" for d in docs]
-    return f"""Birden fazla belge var. Kullanıcı sorusunu yanıtlamak için hangi belge(ler)e
-bakmak gerektiğine karar ver. İlgili TÜM belgeleri seç; karşılaştırma sorularında birden
-çok belge seç. Hiçbiri açıkça alakasız değilse hepsini seçmek güvenlidir.
-
-BELGELER:
-{chr(10).join(lines)}
-
-SORU:
-"{query}"
-
-SADECE şu JSON'u döndür, başka metin ekleme:
-{{"documents": [id, ...]}}"""
+    lang = prompts.resolve_lang(query)
+    lab = prompts.LABELS[lang]["summary"]
+    docs_text = chr(10).join(f"[ID:{d['id']}] {d['filename']}\n    {lab}: {d['summary']}" for d in docs)
+    return prompts.doc_selection(query, docs_text, lang)
 
 
 def _select_documents(model_name: str, query: str, docs: List[Dict[str, Any]]) -> List[int]:
