@@ -46,6 +46,8 @@ python tests/benchmark_suite.py                 # golden-set değerlendirme (CAN
 ```
 `benchmark_suite.py` artık **gerçek golden-set değerlendiricidir**: çalışan backend'e (`/api/query`) `tests/golden_set.json`'daki soruları sorar, cevabı `expect_any`/`forbid_any` ile kıyaslar, gecikme + politika + token ölçüp dürüst bir `aegis_benchmark_report.md` üretir. Önkoşul: backend ayakta + belgeler indekslenmiş + `golden_set.json` doğru `document_id`'lerle dolu.
 
+**Değerlendirme kiti (Faz 6.2, `src/eval/`).** `metrics.py`: deterministik EM / substring / token-F1 (SQuAD-tarzı, Türkçe-güvenli normalize; **LLM-hakem YOK** — sonuçlar tekrar-üretilebilir). `datasets.py`: FinanceBench + QASPER yükleyicileri (ham dataset → normalize `Record` → `to_golden_set`; QASPER full_text→markdown). `benchmark_suite.py` EM/F1/contains + p50/p95 + ortam bloğu raporlar (ablation'da F1 farkı). `tools/build_golden_from_dataset.py` bir dataset'i **offline** indeksler + `golden_set.json` üretir; sonra `AEGIS_LANG=en aegis bench --ablation`. Testler: `tests/test_eval.py` (fixture, backend gerekmez).
+
 ## Mimari (Büyük Resim)
 
 İstek akışını anlamak için 4 dosyayı birlikte okumak gerekir: `toc_extractor.py` (parse) → `db_manager.py` (depolama) → `main.py` (sorgu orkestrasyonu) → `app.py` (UI).

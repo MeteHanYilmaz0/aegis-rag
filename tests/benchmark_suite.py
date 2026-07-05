@@ -17,6 +17,9 @@ import sys
 import time
 import requests
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from src.eval import metrics
+
 BACKEND = os.getenv("AEGIS_BACKEND_URL", "http://127.0.0.1:8002")
 GOLDEN_PATH = os.path.join(os.path.dirname(__file__), "golden_set.json")
 REPORT_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "aegis_benchmark_report.md"))
@@ -40,11 +43,15 @@ def run_case(case: dict, ablation: str = None) -> dict:
         return {"passed": False, "latency": time.perf_counter() - t0, "error": str(e)}
 
     latency = time.perf_counter() - t0
-    answer = _norm(data.get("answer", ""))
+    raw_answer = data.get("answer", "")
+    answer = _norm(raw_answer)
     expect = case.get("expect_any", [])
     forbid = case.get("forbid_any", [])
     hit = any(_norm(e) in answer for e in expect) if expect else True
     bad = any(_norm(f) in answer for f in forbid) if forbid else False
+
+    # Deterministik metrikler (LLM-hakem yok): expect_any = altın cevaplar.
+    score = metrics.score_answer(raw_answer, expect) if expect else {"em": 0.0, "f1": 0.0, "contains": 0.0}
 
     routing = None
     if case.get("expected_node_ids"):
@@ -52,6 +59,7 @@ def run_case(case: dict, ablation: str = None) -> dict:
         routing = bool(selected & set(case["expected_node_ids"]))
 
     return {"passed": hit and not bad, "latency": latency, "routing_hit": routing,
+            "score": score, "has_gold": bool(expect),
             "policy": data.get("execution_policy", "-"), "tokens": data.get("context_tokens"),
             "fallback": data.get("fallback_triggered")}
 
@@ -62,12 +70,28 @@ def _summary(results):
     routed = [r for r in results if r.get("routing_hit") is not None]
     routing_ok = sum(1 for r in routed if r["routing_hit"])
     lats = [r["latency"] for r in results if r.get("latency") is not None]
+    scores = [r["score"] for r in results if r.get("has_gold") and r.get("score")]
+    agg = metrics.aggregate(scores)
     return {
         "n": n, "passed": passed,
         "pass_rate": (100 * passed / n) if n else 0,
         "routing": f"{routing_ok}/{len(routed)}" if routed else "—",
         "avg_latency": (sum(lats) / len(lats)) if lats else 0,
+        "p50": metrics.percentile(lats, 50), "p95": metrics.percentile(lats, 95),
+        "em": agg["em"], "f1": agg["f1"], "contains": agg["contains"], "scored": agg["n"],
     }
+
+
+def _environment():
+    """Rapor için ortam bilgisi (parser/LLM/embedder) — /api/health'ten + varsayılanlar."""
+    env = {"backend": BACKEND, "llm_provider": "?", "models": []}
+    try:
+        h = requests.get(f"{BACKEND}/api/health", timeout=5).json()
+        env["llm_provider"] = h.get("llm_provider", "?")
+        env["models"] = h.get("available_models", [])
+    except Exception:
+        pass
+    return env
 
 
 def main():
@@ -91,20 +115,32 @@ def main():
         print(line + f"  {c['query'][:55]}")
 
     sf = _summary(full)
+    env = _environment()
     out = ["# Aegis RAG — Golden-Set Değerlendirme Raporu", ""]
-    out.append(f"- **Soru:** {sf['n']}  |  **Geçen (tam motor):** {sf['passed']}/{sf['n']} (%{sf['pass_rate']:.0f})")
-    out.append(f"- **Routing isabeti:** {sf['routing']}  |  **Ort. gecikme:** {sf['avg_latency']:.1f}s")
+    out += ["## Ortam", "",
+            f"- **Backend:** {env['backend']}  |  **LLM sağlayıcı:** {env['llm_provider']}",
+            f"- **Modeller:** {', '.join(env['models']) or '—'}", ""]
+    out.append(f"- **Soru:** {sf['n']}  |  **Geçen (expect/forbid):** {sf['passed']}/{sf['n']} (%{sf['pass_rate']:.0f})")
+    out.append(f"- **Routing isabeti:** {sf['routing']}")
+    out += ["", "## Deterministik Metrikler (LLM-hakem yok; {} altın-cevaplı soru)".format(sf["scored"]), "",
+            "| Metrik | Değer |", "|---|---|",
+            f"| Exact Match (EM) | %{sf['em']:.1f} |",
+            f"| Token-F1 | %{sf['f1']:.1f} |",
+            f"| Substring (contains) | %{sf['contains']:.1f} |",
+            "", "## Gecikme", "",
+            f"- **Ort.:** {sf['avg_latency']:.1f}s  |  **p50:** {sf['p50']:.1f}s  |  **p95:** {sf['p95']:.1f}s"]
     if ablation:
         sr = _summary(flat)
         out += ["", "## Ablation: Tam Motor vs Saf RAG", "",
-                "| Mod | Geçen | % | Ort. gecikme |", "|---|---|---|---|",
-                f"| **Aegis (tam motor)** | {sf['passed']}/{sf['n']} | %{sf['pass_rate']:.0f} | {sf['avg_latency']:.1f}s |",
-                f"| Saf RAG (ağaç/descent kapalı) | {sr['passed']}/{sr['n']} | %{sr['pass_rate']:.0f} | {sr['avg_latency']:.1f}s |",
-                "", f"> **Fark:** Aegis, saf RAG'a göre **+{sf['pass_rate'] - sr['pass_rate']:.0f} puan** doğruluk."]
+                "| Mod | Geçen | Pass% | EM% | F1% | Ort. gecikme |", "|---|---|---|---|---|---|",
+                f"| **Aegis (tam motor)** | {sf['passed']}/{sf['n']} | %{sf['pass_rate']:.0f} | %{sf['em']:.1f} | %{sf['f1']:.1f} | {sf['avg_latency']:.1f}s |",
+                f"| Saf RAG (ağaç/descent kapalı) | {sr['passed']}/{sr['n']} | %{sr['pass_rate']:.0f} | %{sr['em']:.1f} | %{sr['f1']:.1f} | {sr['avg_latency']:.1f}s |",
+                "", f"> **Fark:** Aegis, saf RAG'a göre **+{sf['pass_rate'] - sr['pass_rate']:.0f} puan** pass, **+{sf['f1'] - sr['f1']:.1f} puan** F1."]
     open(REPORT_PATH, "w", encoding="utf-8").write("\n".join(out))
     print(f"\n[Rapor] aegis_benchmark_report.md")
+    print(f"[Metrik] Pass %{sf['pass_rate']:.0f} | EM %{sf['em']:.1f} | F1 %{sf['f1']:.1f} | p95 {sf['p95']:.1f}s")
     if ablation:
-        print(f"[Ablation] Aegis %{sf['pass_rate']:.0f} vs saf RAG %{_summary(flat)['pass_rate']:.0f}")
+        print(f"[Ablation] Aegis F1 %{sf['f1']:.1f} vs saf RAG F1 %{_summary(flat)['f1']:.1f}")
 
 
 if __name__ == "__main__":
