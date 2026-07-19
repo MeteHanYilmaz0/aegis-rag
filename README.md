@@ -24,7 +24,7 @@ Klasik "her şeyi vektöre göm, top-k getir" RAG'ından farkı **çift hatlı (
 SORGU:       Soru → ısı haritası → recursive descent → çift-hat kapsam
              → kapsam-içi pasaj araması → alıntılı sentez (streaming)
 ```
-Ayrıntılı tasarım ve kararlar: [`project_brain.md`](project_brain.md) §6 ve [`CLAUDE.md`](CLAUDE.md).
+Ayrıntılı tasarım ve kararlar: [`CLAUDE.md`](CLAUDE.md) (canlı mimari referansı). Faz 1–4'ün tarihsel gerekçeleri: [`project_brain.md`](project_brain.md) (arşiv, güncellenmiyor).
 
 ## Kurulum ve Çalıştırma
 

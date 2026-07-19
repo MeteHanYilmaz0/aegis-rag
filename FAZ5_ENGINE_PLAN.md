@@ -21,7 +21,8 @@
 > async'e çevirmek her yere yayılan, canlı-model olmadan doğrulanamayan riskli bir yeniden-yazımdı.
 
 > **Bu belge, uygulayıcı agent (Opus) için kendi kendine yeterli bir iş planıdır.**
-> Mevcut mimariyi anlamak için önce `CLAUDE.md` ve `project_brain.md` (§6-7) okunmalıdır.
+> Mevcut mimariyi anlamak için **`CLAUDE.md`** okunmalıdır (canlı referans). `project_brain.md`
+> yalnız Faz 1–4 tarihsel gerekçeleri için (arşiv; güncellenmiyor).
 > Çalışma dizini proje köküdür; testler `python -m unittest discover tests` ile koşar (26 test, hepsi geçiyor olmalı).
 
 ---
@@ -210,7 +211,7 @@ Hedef: standart benchmark'larda (FinanceBench + QASPER benzeri yapı-ağırlıkl
 7. **İlgili çalışma zorunlu okuma**: RAPTOR (en yakın iş — özet-ağacı vs bizim gerçek-yapı ağacı ayrımı net yazılmalı), PageIndex, GraphRAG, Self-RAG, LongRAG.
 
 **Genel kurallar (uygulayıcı için):**
-- Her faz sonunda: tüm testler geçer + `git commit` (Türkçe mesaj, **Co-Authored-By trailer'ı KOYMA**) + `CLAUDE.md`/`project_brain.md` güncellenir.
+- Her faz sonunda: tüm testler geçer + `git commit` (Türkçe mesaj, **Co-Authored-By trailer'ı KOYMA**) + **`CLAUDE.md`** (canlı mimari) ve **bu dosyanın ilerleme notu** güncellenir. `project_brain.md` Faz 1–4 arşividir, **güncellenmez**.
 - Mevcut davranışı bozan hiçbir değişiklik testsiz girmez; şüphede tez PDF'i (`C:/Users/mete_/Desktop/Flight-risk-thesis.pdf`) ile `tools/compare_parsers.py` ve golden-set koşulur.
 - Sabitler `src/config.py`'ye, `AEGIS_*` env override desteğiyle.
 - Ollama'ya doğrudan `requests` çağrısı yalnız adaptörlerde kalır; core engine yalnız sözleşme arayüzlerini görür.

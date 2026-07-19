@@ -1,6 +1,16 @@
-# 🛡️ Aegis RAG: Proje Beyni (Project Brain)
+# 🛡️ Aegis RAG: Proje Beyni (Project Brain) — 📦 TARİHSEL ARŞİV (Faz 1–4)
 
-Bu belge, **Aegis RAG (Frontier Local Document Intelligence)** projesinin tüm tasarım kararlarını, mimari akışını, veritabanı yapısını, çözülen kritik üretim hatalarını ve yol haritasını bir arada tutan merkezi referans kılavuzudur.
+> **⚠️ BU BELGE ARTIK GÜNCELLENMEMEKTEDİR (dondurulma: 2026-06-30, Faz 4 sonu).**
+>
+> Faz 5 (motor dönüşümü) ve Faz 6 (paper) burada **yoktur**. Güncel durum için:
+> - **`CLAUDE.md`** — canlı mimari, çalıştırma komutları, tuzaklar. *Kod üzerinde çalışırken okunacak dosya budur.*
+> - **`FAZ5_ENGINE_PLAN.md`** — Faz 5–6 iş planı + faz-faz ilerleme notları.
+>
+> Bu dosya **Faz 1–4'ün tasarım kararlarını, çözülmüş üretim hatalarını ve gerekçelerini**
+> korumak için tutulmaktadır (örn. IPv6/`127.0.0.1` kararı, ChromaDB cosine geçişi, parser
+> hizalama hataları). Tarihsel "neden böyle yapıldı?" sorularının cevabı buradadır; "şu an
+> nasıl çalışıyor?" sorusununki değil. **Yeni mimari değişiklikleri buraya değil, yukarıdaki
+> iki dosyaya işleyin.**
 
 ---
 
