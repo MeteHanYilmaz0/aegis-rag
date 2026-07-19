@@ -45,6 +45,11 @@ USE_LLM_SUMMARIES = os.getenv("AEGIS_USE_LLM_SUMMARIES", "true").lower() == "tru
 # Thinking modelleri (qwen3 vb.) düşünce çıktısını JSON/sentez yanıtına sızdırmasın.
 LLM_THINKING = False
 
+# Sentez sıcaklığı. Descent/yoğunlaştırma/belge-seçim zaten 0.0'dır; sentez de 0.0 olmalı çünkü
+# (a) benchmark TEKRAR-ÜRETİLEBİLİR olmalı — aksi halde EM/F1 koşudan koşuya oynar ve ablation
+# Δ'sı gürültüye karışır, (b) bağlama-sadık alıntılı cevapta yaratıcılık istenmez (halüsinasyon ↓).
+SYNTHESIS_TEMPERATURE = float(os.getenv("AEGIS_SYNTHESIS_TEMPERATURE", "0.0"))
+
 # Prompt dili (Faz 6.1 — İngilizce benchmark ön koşulu): "auto" (sorgu/metin dilinden
 # algıla), "tr" veya "en". Benchmark koşusunda AEGIS_LANG=en ile deterministik zorlanır.
 LANG = os.getenv("AEGIS_LANG", "auto")

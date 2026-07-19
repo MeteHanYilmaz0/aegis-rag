@@ -862,7 +862,9 @@ def query_aegis(payload: QueryRequest):
         raise HTTPException(status_code=503, detail="Yerel Ollama servisine bağlanılamadı.")
     qa_prompt, meta, extractive = _prepare_context(payload)
     try:
-        candidate = get_llm(payload.model_name).generate(qa_prompt).strip()
+        # Sıcaklık 0.0 (config): benchmark tekrar-üretilebilirliği + alıntı sadakati.
+        candidate = get_llm(payload.model_name).generate(
+            qa_prompt, temperature=config.SYNTHESIS_TEMPERATURE).strip()
         answer = candidate if candidate else extractive   # boş yanıt → extractive yedek
     except Exception as e:
         # Sentez çökse bile kullanıcı eli boş dönmesin (zayıf-model dayanıklılığı).
@@ -887,7 +889,7 @@ def query_aegis_stream(payload: QueryRequest):
         yield json.dumps(meta, ensure_ascii=False) + "\n"
         produced = False
         try:
-            for piece in llm.generate_stream(qa_prompt):
+            for piece in llm.generate_stream(qa_prompt, temperature=config.SYNTHESIS_TEMPERATURE):
                 produced = True
                 yield piece
         except Exception:

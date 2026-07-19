@@ -27,7 +27,7 @@ class BaseLLM(ABC):
                  json_mode: bool = False) -> str: ...
 
     @abstractmethod
-    def generate_stream(self, prompt: str) -> Iterator[str]: ...
+    def generate_stream(self, prompt: str, *, temperature: Optional[float] = None) -> Iterator[str]: ...
 
 
 class OllamaLLM(BaseLLM):
@@ -51,10 +51,10 @@ class OllamaLLM(BaseLLM):
         r.raise_for_status()
         return strip_think(r.json().get("response", ""))
 
-    def generate_stream(self, prompt) -> Iterator[str]:
+    def generate_stream(self, prompt, *, temperature=None) -> Iterator[str]:
         # think=False → akış içinde <think> beklenmez; parça parça yield ederiz.
         with requests.post(f"{self.base_url}/api/generate",
-                           json=self._payload(prompt, None, False, True),
+                           json=self._payload(prompt, temperature, False, True),
                            stream=True, timeout=config.OLLAMA_GENERATE_TIMEOUT) as r:
             r.raise_for_status()
             for line in r.iter_lines():
@@ -94,9 +94,9 @@ class OpenAICompatLLM(BaseLLM):
         r.raise_for_status()
         return strip_think(r.json()["choices"][0]["message"]["content"] or "")
 
-    def generate_stream(self, prompt) -> Iterator[str]:
+    def generate_stream(self, prompt, *, temperature=None) -> Iterator[str]:
         with requests.post(f"{self.base_url}/chat/completions", headers=self._headers(),
-                           json=self._body(prompt, None, False, True),
+                           json=self._body(prompt, temperature, False, True),
                            stream=True, timeout=config.OLLAMA_GENERATE_TIMEOUT) as r:
             r.raise_for_status()
             for line in r.iter_lines(decode_unicode=True):
