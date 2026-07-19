@@ -195,18 +195,18 @@ Motorun kalitesi modele değil kendine dayansın diye **model-gerektirmeyen** iy
 Hedef: standart benchmark'larda (FinanceBench + QASPER benzeri yapı-ağırlıklı set + kendi Türkçe set) tamamen yerel, 16GB donanımda frontier'a yakın doğruluk; arXiv preprint + workshop/industry-track paper. İddia "PageIndex'i geçtik" DEĞİL, "frontier doğruluğunun %X'i sıfır bulut maliyetiyle" olmalıdır.
 
 > **İLERLEME (2026-07-05):** ✅ 6.1 (dil-adaptif prompt'lar) · ✅ 6.3 (grounded-citation) ·
-> 🟡 6.2 (benchmark harness — kod+metrik+yükleyici+araç tamam, gerçek koşu sende) tamam ve
-> commit'li (100 test). Faz 6'nın **kod/offline** parçaları bitti.
-> **KALAN (senin canlı ortamını gerektirir):** 6.2 gerçek FinanceBench/QASPER indir+koş,
-> 6.4 tablo-üçlü embed, 6.5 ölçekleme eğrisi (4B/8B/14B/32B modeller), 6.6 ablation zinciri
-> koşusu, 6.7 ilgili-çalışma okuma/yazma.
+> 🟡 6.2 (benchmark harness) · 🟡 6.6 (ablation zinciri) — ikisinin de **kodu+testi tamam**,
+> gerçek koşu sende (112 test geçiyor). **Faz 6'nın kod/offline parçaları BİTTİ.**
+> **KALAN:** 6.2/6.6 gerçek koşu (FinanceBench/QASPER indir → `aegis bench --chain`),
+> 6.4 tablo-üçlü embed (saf kod — ama önce ölç: darboğaz tablolar mı?),
+> 6.5 ölçekleme eğrisi (4B/8B/14B/32B modeller), 6.7 ilgili-çalışma okuma/yazma.
 
 1. ✅ **Dil-adaptif prompt'lar** (ön koşul): descent/sentez/özet/yoğunlaştırma/belge-seçim prompt'ları `src/engine/prompts.py`'de TR+EN toplandı; `config.LANG` ("tr"/"en") zorlar ya da "auto" sorgu/metin dilinden algılar (`detect_lang`, bağımsız sezgisel). TR şablonları birebir korundu → davranış değişmez. `AEGIS_LANG=en` benchmark için deterministik. Test: `tests/test_lang.py`.
 2. 🟡 **Benchmark harness** (kod tamam, gerçek koşu sende): `src/eval/metrics.py` (deterministik EM/substring/token-F1, LLM-hakem YOK; Türkçe-güvenli normalize) + `src/eval/datasets.py` (FinanceBench + QASPER yükleyici → normalize `Record` → `to_golden_set`; QASPER full_text→markdown). `benchmark_suite.py` artık EM/F1/contains + p50/p95 + ortam bloğu raporlar; ablation F1 farkını da gösterir. Orkestratör `tools/build_golden_from_dataset.py` (belgeleri offline indeksler → golden_set.json). Test: `tests/test_eval.py` (fixture). **Sende kalan:** gerçek FinanceBench PDF'lerini indir / QASPER json'u ver → `build_golden_from_dataset.py` → `AEGIS_LANG=en aegis bench --ablation`.
 3. ✅ **Grounded-citation doğrulayıcı** (deterministik, LLM'siz): `src/engine/grounding.py` — sentez cümlelerinin bağlam pasajlarıyla karakter n-gram örtüşmesi (`check_grounding` → supported_ratio; `filter_unsupported` → desteksiz cümle işaretle/düşür). Self-NLI geri GELMEDİ. Test: `tests/test_grounding.py`. (NOT: canlı endpoint'e bağlanmadı — paper değerlendirme aracı; streaming'de cevap sunucuda birleşmediğinden asimetri + kanıtlanmış yol korunur.)
 4. **Tablo-QA güçlendirme**: tablo hücrelerini "satır başlığı | sütun başlığı | değer" üçlüsü olarak da embed et.
 5. **Ölçekleme eğrisi deneyi**: aynı seti qwen3 4B/8B/14B/32B ile koş; "doğruluk vs model boyutu" grafiği (düz eğri = kaliteyi sistem taşıyor tezinin kanıtı).
-6. **Ablation zinciri** (5.4 üstüne): saf RAG → +ağaç → +çift-hat → +ısı-ata-yayılımı → tam sistem; her satır izole katkı + gecikme + RAM.
+6. 🟡 **Ablation zinciri** (kod tamam, gerçek koşu sende): `main.ABLATION_CHAIN` = `flat_rag` → `tree_only` → `dual` → `heat_prop` → `none`; `_ablation_flags` her kademede hangi mekanizmanın açık olduğunu belirler (heat_hints / dual_scope / heat_prop / abstract) ve tek çekirdek `_gather_doc_context` bunlara uyar. `aegis bench --chain` zinciri koşup **izole katkı tablosu** (Pass/EM/F1 + **Δ F1** + gecikme/p95) → `aegis_ablation_chain.md` üretir. Testler: `tests/test_ablation_chain.py` (12; zincir monotonluğu + çekirdeğin bayraklara uyumu). **RAM bilinçli dışarıda:** bellek ağırlıklı olarak model sunucusunda tutulur ve kademeler arasında değişmez → RAM eğrisi 6.5'in (ölçekleme) işi.
 7. **İlgili çalışma zorunlu okuma**: RAPTOR (en yakın iş — özet-ağacı vs bizim gerçek-yapı ağacı ayrımı net yazılmalı), PageIndex, GraphRAG, Self-RAG, LongRAG.
 
 **Genel kurallar (uygulayıcı için):**

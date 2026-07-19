@@ -50,7 +50,8 @@ def _index(args):
 def _bench(args):
     import runpy
     bench_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tests", "benchmark_suite.py"))
-    sys.argv = ["benchmark_suite.py"] + (["--ablation"] if args.ablation else [])
+    flags = (["--ablation"] if args.ablation else []) + (["--chain"] if args.chain else [])
+    sys.argv = ["benchmark_suite.py"] + flags
     runpy.run_path(bench_path, run_name="__main__")
 
 
@@ -70,6 +71,8 @@ def main(argv=None):
 
     p_bench = sub.add_parser("bench", help="Golden-set benchmark (çalışan backend gerekir)")
     p_bench.add_argument("--ablation", action="store_true", help="Aegis vs saf RAG karşılaştırması")
+    p_bench.add_argument("--chain", action="store_true",
+                         help="Ablation ZİNCİRİ: saf RAG -> +agac -> +cift-hat -> +isi-yayilimi -> tam")
     p_bench.set_defaults(func=_bench)
 
     args = parser.parse_args(argv)

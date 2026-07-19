@@ -491,6 +491,28 @@ def _extractive_answer(context_blocks: List[str]) -> str:
     return prompts.EXTRACTIVE_EMPTY[lang]
 
 
+# ==========================================================================
+# Faz 6.6: Ablation ZİNCİRİ — her kademe bir mekanizma ekler (izole katkı ölçümü)
+#   flat_rag  : saf RAG (ağaç/descent kapalı, global vektör top-k)
+#   tree_only : + ağaç/descent (SALT yapısal routing; ısı ipucu ve ısı-kapsamı YOK)
+#   dual      : + çift-hat (descent'e ısı ipucu + kapsam = yapısal ∪ ısı-zirvesi)
+#   heat_prop : + ısı-ata-yayılımı (descent yayılmış ısıyla çalışır)
+#   none      : tam sistem (+ ÖZET/ABSTRACT'ı her sorgunun kapsamına kat)
+# ==========================================================================
+ABLATION_CHAIN = ["flat_rag", "tree_only", "dual", "heat_prop", "none"]
+
+
+def _ablation_flags(mode: str = None) -> Dict[str, bool]:
+    """Bir ablation kademesinde hangi mekanizmaların AÇIK olduğunu döndürür."""
+    mode = mode or "none"
+    return {
+        "heat_hints": mode in ("dual", "heat_prop", "none"),   # descent'e ısı ipucu ver
+        "dual_scope": mode in ("dual", "heat_prop", "none"),   # kapsam = yapısal ∪ ısı-zirvesi
+        "heat_prop": mode in ("heat_prop", "none"),            # ısıyı atalara yay
+        "abstract": mode == "none",                            # ÖZET/ABSTRACT'ı kapsama kat
+    }
+
+
 def _densify_heatmap(scored_hits: List[Dict[str, Any]]) -> Dict[Any, float]:
     """
     Düğüm ısı skoru = en iyi chunk skoru × (1 + 0.1·log2(eşleşen chunk sayısı)).
@@ -552,7 +574,7 @@ def _subtree_ids(root_ids, children_map):
 
 def _gather_doc_context(document_id: int, query: str, model_name: str,
                         query_embedding: List[float], budget: int, trace: List[str],
-                        source_label: str = "") -> Dict[str, Any]:
+                        source_label: str = "", ablation: str = None) -> Dict[str, Any]:
     """
     TEK belge için çekirdek retrieval: global çift-hat ısı haritası → recursive descent →
     çift-hat kapsam kesişimi → kapsam-içi scoped pasaj + özet toplama. Hem tek-belge
@@ -561,10 +583,12 @@ def _gather_doc_context(document_id: int, query: str, model_name: str,
 
     `source_label` boşken (tek-belge) çıktı/trace mevcut davranışla birebir aynıdır.
     Doluysa (çok-belge) pasaj/özet blokları ve trace o belgeyle etiketlenir (alıntı atfı).
+    `ablation` (Faz 6.6) mekanizmaları kademe kademe kapatır; None/"none" = tam sistem.
     Döner: dict(has_nodes, blocks, tokens, structural_roots, heatmap_top, heatmap_scores, descent_ok).
     """
     slabel = f"{source_label} · " if source_label else ""   # blok içi etiket öneki
     tp = f"{source_label} " if source_label else ""          # trace satırı öneki
+    flags = _ablation_flags(ablation)
     empty = {"has_nodes": False, "blocks": [], "tokens": 0, "structural_roots": set(),
              "heatmap_top": [], "heatmap_scores": {}, "descent_ok": False}
 
@@ -587,7 +611,13 @@ def _gather_doc_context(document_id: int, query: str, model_name: str,
 
     # 2. Recursive Descent (yeterince zengin ağaçta; düz/küçük ağaçta boşa LLM çağrısını atla).
     if _should_run_descent(nodes):
-        descent_heatmap = _aggregate_heatmap(heatmap_scores, children_map)  # ısıyı atalara yay
+        # Ablation kademesi: ısı ipucu hiç yok (tree_only) / ham ısı (dual) / atalara yayılmış (tam).
+        if flags["heat_prop"]:
+            descent_heatmap = _aggregate_heatmap(heatmap_scores, children_map)  # ısıyı atalara yay
+        elif flags["heat_hints"]:
+            descent_heatmap = heatmap_scores
+        else:
+            descent_heatmap = {}      # tree_only: salt yapısal routing
         targets, confidence, descended = run_recursive_descent(
             document_id, query, children_map, node_map, descent_heatmap, model_name, trace
         )
@@ -607,13 +637,16 @@ def _gather_doc_context(document_id: int, query: str, model_name: str,
     heatmap_top = [nid for nid, _ in sorted(heatmap_scores.items(), key=lambda kv: kv[1], reverse=True)[:3]]
     abstract_ids = _abstract_node_ids(nodes)
     structural_roots = set(targets) | set(descended)
-    scope_roots = structural_roots | set(heatmap_top) | abstract_ids
+    # Ablation: çift-hat kapsam birleşimi ve ÖZET/ABSTRACT enjeksiyonu kademeye göre açılır.
+    scope_heat = set(heatmap_top) if flags["dual_scope"] else set()
+    scope_abstract = abstract_ids if flags["abstract"] else set()
+    scope_roots = structural_roots | scope_heat | scope_abstract
 
     if scope_roots:
         # 3a. Özetler: önce yapısal hedefler (en sığ = bölüm başlıkları), sonra ısı-zirvesi.
         summary_budget = int(budget * 0.5)
         summary_ids = sorted(structural_roots, key=lambda i: (node_map[i]["level"] if i in node_map else 99, i))
-        summary_ids += [n for n in heatmap_top if n not in structural_roots]
+        summary_ids += [n for n in scope_heat if n not in structural_roots]
         for tid in summary_ids:
             node = node_map.get(tid)
             summ = (node.get("summary") or "").strip() if node else ""
@@ -637,7 +670,7 @@ def _gather_doc_context(document_id: int, query: str, model_name: str,
                 tokens += t
             else:
                 break
-        trace.append(f"🔎 **{tp}Kapsam-içi arama:** {len(scope)} düğüm (yapısal {sorted(structural_roots) or '-'} + ısı {heatmap_top} + özet {sorted(abstract_ids) or '-'}) → {len(scoped)} pasaj bağlama alındı.")
+        trace.append(f"🔎 **{tp}Kapsam-içi arama:** {len(scope)} düğüm (yapısal {sorted(structural_roots) or '-'} + ısı {sorted(scope_heat) or '-'} + özet {sorted(scope_abstract) or '-'}) → {len(scoped)} pasaj bağlama alındı.")
 
     # 3c. Tam global fallback: ne yapısal hedef ne ısı sinyali varsa
     if not context_blocks:
@@ -659,7 +692,8 @@ def _gather_doc_context(document_id: int, query: str, model_name: str,
 def _build_query_context(document_id: int, query: str, model_name: str, ablation: str = None):
     """
     TEK belge: çekirdek retrieval (`_gather_doc_context`) + alıntılı sentez prompt'u kurar.
-    Döner: (qa_prompt, meta, extractive). ablation="flat_rag" → ağaç/descent kapalı saf RAG (ölçüm).
+    Döner: (qa_prompt, meta, extractive). `ablation` = Faz 6.6 zinciri (`ABLATION_CHAIN`):
+    flat_rag (saf RAG) → tree_only → dual → heat_prop → none (tam sistem).
     """
     ablation = ablation or config.ABLATION
     trace: List[str] = []
@@ -675,7 +709,7 @@ def _build_query_context(document_id: int, query: str, model_name: str, ablation
         return _flat_rag_context(query, scored_hits, heatmap_scores, trace)
 
     doc = _gather_doc_context(document_id, query, model_name, query_embedding,
-                              config.TOKEN_BUDGET, trace)
+                              config.TOKEN_BUDGET, trace, ablation=ablation)
     if not doc["has_nodes"]:
         raise HTTPException(status_code=404, detail="Dokümana ait TOC ağacı bulunamadı.")
 
@@ -684,9 +718,13 @@ def _build_query_context(document_id: int, query: str, model_name: str, ablation
     structural_roots = doc["structural_roots"]
     # UI vurgusu: yapısal hedefler varsa onları, yoksa ısı-zirvesini göster.
     selected = sorted(structural_roots) if structural_roots else sorted(doc["heatmap_top"])
+    policy = "Recursive Descent" if doc["descent_ok"] else "Isı-Kapsamlı Fallback"
+    if ablation and ablation != "none":
+        policy += f" [ablation: {ablation}]"     # hangi zincir kademesi koşuldu (Faz 6.6)
     meta = {
         "selected_node_ids": selected,
-        "execution_policy": "Recursive Descent" if doc["descent_ok"] else "Isı-Kapsamlı Fallback",
+        "execution_policy": policy,
+        "ablation": ablation or "none",
         "fallback_triggered": not doc["descent_ok"],
         "context_tokens": doc["tokens"],
         "heatmap_scores": doc["heatmap_scores"],

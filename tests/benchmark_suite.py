@@ -10,6 +10,7 @@ iki kez koşar (tam motor vs `ablation=flat_rag` = ağaç/descent kapalı saf RA
 Kullanım:
     python tests/benchmark_suite.py               # tam motor
     python tests/benchmark_suite.py --ablation     # tam motor vs saf RAG karşılaştırması
+    python tests/benchmark_suite.py --chain        # ablation ZİNCİRİ (Faz 6.6, izole katkı tablosu)
 """
 import json
 import os
@@ -23,6 +24,7 @@ from src.eval import metrics
 BACKEND = os.getenv("AEGIS_BACKEND_URL", "http://127.0.0.1:8002")
 GOLDEN_PATH = os.path.join(os.path.dirname(__file__), "golden_set.json")
 REPORT_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "aegis_benchmark_report.md"))
+CHAIN_REPORT_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "aegis_ablation_chain.md"))
 
 
 def _norm(s: str) -> str:
@@ -94,13 +96,59 @@ def _environment():
     return env
 
 
+# Faz 6.6 ablation zinciri: her kademe bir mekanizma ekler (izole katkı).
+CHAIN = [
+    ("flat_rag", "Saf RAG (ağaç/descent kapalı)"),
+    ("tree_only", "+ ağaç/descent (salt yapısal routing)"),
+    ("dual", "+ çift-hat (ısı ipucu + ısı-kapsamı)"),
+    ("heat_prop", "+ ısı-ata-yayılımı"),
+    ("none", "Tam sistem (+ ÖZET/ABSTRACT kapsamı)"),
+]
+
+
+def run_chain(cases):
+    """Ablation zincirini uçtan uca koşar → kademe başına özet (paper'ın katkı tablosu)."""
+    rows = []
+    for mode, label in CHAIN:
+        results = [run_case(c, ablation=(None if mode == "none" else mode)) for c in cases]
+        s = _summary(results)
+        rows.append((mode, label, s))
+        print(f"  [zincir] {mode:10s} pass %{s['pass_rate']:.0f} | EM %{s['em']:.1f} | "
+              f"F1 %{s['f1']:.1f} | {s['avg_latency']:.1f}s")
+    return rows
+
+
 def main():
     ablation = "--ablation" in sys.argv
+    chain = "--chain" in sys.argv
     if not os.path.exists(GOLDEN_PATH):
         print(f"[!] {GOLDEN_PATH} yok."); return
     cases = json.load(open(GOLDEN_PATH, encoding="utf-8"))
     if not cases:
         print("[!] golden_set.json boş."); return
+
+    if chain:
+        print(f"[Aegis Ablation Zinciri] {len(cases)} soru x {len(CHAIN)} kademe, backend={BACKEND}\n")
+        rows = run_chain(cases)
+        env = _environment()
+        out = ["# Aegis RAG — Ablation Zinciri (izole katkı)", "",
+               f"- **Backend:** {env['backend']}  |  **LLM sağlayıcı:** {env['llm_provider']}",
+               f"- **Modeller:** {', '.join(env['models']) or '—'}  |  **Soru:** {len(cases)}", "",
+               "| Kademe | Mekanizma | Pass% | EM% | F1% | Δ F1 | Ort. gecikme | p95 |",
+               "|---|---|---|---|---|---|---|---|"]
+        prev_f1 = None
+        for mode, label, s in rows:
+            delta = "—" if prev_f1 is None else f"{s['f1'] - prev_f1:+.1f}"
+            out.append(f"| `{mode}` | {label} | %{s['pass_rate']:.0f} | %{s['em']:.1f} | "
+                       f"%{s['f1']:.1f} | {delta} | {s['avg_latency']:.1f}s | {s['p95']:.1f}s |")
+            prev_f1 = s["f1"]
+        out += ["", "> **Δ F1** = bir önceki kademeye göre izole katkı.",
+                "> RAM ölçümü buraya dahil değildir: bellek ağırlıklı olarak model sunucusunda "
+                "(Ollama/vLLM) tutulur; kademeler arasında değişmez. Model-boyutu/RAM eğrisi için "
+                "ölçekleme deneyine (Faz 6.5) bakınız."]
+        open(CHAIN_REPORT_PATH, "w", encoding="utf-8").write("\n".join(out))
+        print(f"\n[Rapor] {os.path.basename(CHAIN_REPORT_PATH)}")
+        return
 
     print(f"[Aegis Golden-Set] {len(cases)} soru, backend={BACKEND}, ablation={ablation}\n")
     full, flat = [], []

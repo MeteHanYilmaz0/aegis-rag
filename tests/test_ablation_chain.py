@@ -1,0 +1,112 @@
+import unittest
+import os
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from src.backend import main
+from tests.test_multidoc import FakeDB, FakeLLM
+
+
+class TestAblationFlags(unittest.TestCase):
+    def test_chain_is_monotonic(self):
+        """Zincirde ilerledikçe mekanizmalar yalnızca AÇILIR (hiçbiri geri kapanmaz)."""
+        prev = None
+        for mode in main.ABLATION_CHAIN[1:]:          # flat_rag çekirdeğe hiç girmez
+            f = main._ablation_flags(mode)
+            if prev is not None:
+                for k, v in prev.items():
+                    if v:
+                        self.assertTrue(f[k], f"{mode}: {k} geri kapanmış")
+            prev = f
+
+    def test_tree_only_has_no_vector_scope(self):
+        f = main._ablation_flags("tree_only")
+        self.assertFalse(f["heat_hints"])
+        self.assertFalse(f["dual_scope"])
+        self.assertFalse(f["heat_prop"])
+        self.assertFalse(f["abstract"])
+
+    def test_dual_adds_heat(self):
+        f = main._ablation_flags("dual")
+        self.assertTrue(f["heat_hints"])
+        self.assertTrue(f["dual_scope"])
+        self.assertFalse(f["heat_prop"])
+
+    def test_heat_prop_adds_propagation_only(self):
+        f = main._ablation_flags("heat_prop")
+        self.assertTrue(f["heat_prop"])
+        self.assertFalse(f["abstract"])
+
+    def test_none_is_full_system(self):
+        self.assertTrue(all(main._ablation_flags("none").values()))
+        self.assertTrue(all(main._ablation_flags(None).values()))   # varsayılan = tam sistem
+
+
+class TestGathererHonoursAblation(unittest.TestCase):
+    """Çekirdek (`_gather_doc_context`) kademe bayraklarına gerçekten uyuyor mu."""
+
+    def setUp(self):
+        self._orig_db, self._orig_llm = main.db_manager, main.get_llm
+        self.db = FakeDB()
+        main.db_manager = self.db
+        main.get_llm = lambda m=None: FakeLLM([])
+
+    def tearDown(self):
+        main.db_manager, main.get_llm = self._orig_db, self._orig_llm
+
+    def _gather(self, ablation):
+        trace = []
+        return main._gather_doc_context(1, "elma nedir", "m", [0.1, 0.2, 0.3],
+                                        4000, trace, ablation=ablation), trace
+
+    def test_tree_only_excludes_heat_from_scope(self):
+        # Küçük ağaçta descent atlanır → yapısal hedef yok; tree_only'de ısı kapsamı da
+        # kapalı olduğundan kapsam boş kalır ve global fallback'e düşülür.
+        doc, trace = self._gather("tree_only")
+        self.assertTrue(doc["has_nodes"])
+        self.assertTrue(any("Global ChromaDB" in t for t in trace))
+
+    def test_full_system_uses_heat_scope(self):
+        # Tam sistemde ısı-zirvesi kapsama girer → kapsam-içi arama çalışır (global fallback yok).
+        doc, trace = self._gather("none")
+        self.assertTrue(any("Kapsam-içi arama" in t for t in trace))
+        self.assertFalse(any("Global ChromaDB" in t for t in trace))
+
+    def test_dual_also_uses_heat_scope(self):
+        _doc, trace = self._gather("dual")
+        self.assertTrue(any("Kapsam-içi arama" in t for t in trace))
+
+    def test_all_stages_return_context(self):
+        # Hiçbir kademe boş bağlamla dönmemeli (fallback merdiveni her zaman devrede).
+        for mode in ["tree_only", "dual", "heat_prop", "none"]:
+            doc, _ = self._gather(mode)
+            self.assertTrue(doc["blocks"], f"{mode}: bağlam boş")
+
+
+class TestBuildQueryContextAblationMeta(unittest.TestCase):
+    def setUp(self):
+        self._orig_db, self._orig_llm = main.db_manager, main.get_llm
+        main.db_manager = FakeDB()
+        main.get_llm = lambda m=None: FakeLLM([])
+
+    def tearDown(self):
+        main.db_manager, main.get_llm = self._orig_db, self._orig_llm
+
+    def test_meta_reports_stage(self):
+        _qa, meta, _ex = main._build_query_context(1, "elma nedir", "m", ablation="dual")
+        self.assertEqual(meta["ablation"], "dual")
+        self.assertIn("ablation: dual", meta["execution_policy"])
+
+    def test_full_system_meta_clean(self):
+        _qa, meta, _ex = main._build_query_context(1, "elma nedir", "m")
+        self.assertEqual(meta["ablation"], "none")
+        self.assertNotIn("ablation:", meta["execution_policy"])
+
+    def test_flat_rag_still_works(self):
+        _qa, meta, _ex = main._build_query_context(1, "elma nedir", "m", ablation="flat_rag")
+        self.assertEqual(meta["execution_policy"], "Flat RAG (ablation)")
+
+
+if __name__ == "__main__":
+    unittest.main()
