@@ -22,7 +22,7 @@ pip install -r requirements.txt
 ollama pull qwen3:8b                  # LLM (navigasyon/routing/sentez) — varsayılan
 ollama pull bge-m3                    # embedding modeli (ChromaDB) — çok dilli/Türkçe, varsayılan
 
-# Backend (port 8002 — README'deki 8000 GÜNCEL DEĞİL, kod 8002 kullanır)
+# Backend (port 8002 — kod ve README her yerde 8002 kullanır)
 python -m uvicorn src.backend.main:app --reload --port 8002
 
 # UI (ayrı terminalde)
@@ -79,9 +79,9 @@ Tek dosyalık Streamlit. Sol sütun: ısı haritalı/seçili-düğüm vurgulu TO
 
 ## Önemli Notlar / Tuzaklar
 
-- **Port**: Kod her yerde **8002** kullanır (`app.py`, `run_aegis.bat`). README'deki 8000 eskidir. `127.0.0.1` bilinçli olarak `localhost` yerine sabitlenmiştir (IPv6 çakışması geçmişi — bkz. `project_brain.md`).
+- **Port**: Kod ve README her yerde **8002** kullanır (`app.py`, `run_aegis.bat`, `config.BACKEND_PORT`). `127.0.0.1` bilinçli olarak `localhost` yerine sabitlenmiştir (IPv6 çakışması geçmişi — bkz. `project_brain.md`).
 - **`project_brain.md`** projenin merkezî hafızasıdır: tasarım kararları, çözülmüş üretim hataları ve yol haritası burada tutulur. Mimari değişikliklerde güncel tutulmalıdır.
-- **Git yok**: Proje versiyon kontrolünde değildir; bu yüzden geçmişte kök ve `aegis-rag/` altında **ayrışmış kopyalar** oluştu (temizlendi). Dosya kaybı riski yüksektir — `git init` önerilir.
+- **Git**: Proje artık versiyon kontrolündedir (`main` dalı; uzak depo `github.com/MeteHanYilmaz0/aegis-rag`, private). Her faz kendi commit'iyle kapanır. **Commit mesajlarına `Co-Authored-By` trailer'ı EKLENMEZ** (kullanıcı tercihi). Tarihçe notu: git öncesinde kök ve `aegis-rag/` altında ayrışmış kopyalar oluşmuştu (temizlendi).
 - **Eşzamanlılık (Faz 5.6)**: Sorgu endpoint'leri bilinçli **sync `def`**'tir → FastAPI onları thread havuzunda koşar, 2 eşzamanlı sorgu birbirini bloklamaz (yavaş kısım = LLM çağrıları paraleldir). Tam-async httpx'e geçiş **bilinçli reddedildi** (LLM yığınına yayılan riskli yeniden-yazım, canlı-model olmadan doğrulanamaz). Upload async'tir (`await file.read()`). `DBManager` tek SQLite bağlantısını (`check_same_thread=False`) paylaşır; kısa okuma/yazmalar + `_write_lock` ile idare edilir (plan gereği aiosqlite ertelendi).
 - **Sağlayıcı-duyarlı kapı (Faz 5.6)**: `check_ollama_status`/`/api/health` yalnız `LLM_PROVIDER=ollama`'da `/api/tags` kontrolü yapar; `openai_compat`'ta (vLLM/LM Studio) kapı atlanır (aksi halde Ollama çalışmasa bile sağlıklı kurulum 503 alırdı = motor iddiasının ihlali). Çökmeler dayanıklılık merdiveni + extractive yedekle karşılanır.
 - **Yükleme güvenliği (Faz 5.6)**: dosya adı `_sanitize_display_name` ile path-traversal'a karşı temizlenir (yalnız taban ad; DB'de `filename`), diske uuid-önekli `stored_name` ile yazılır (çakışma yok), DB satırı **id ile** güncellenir. `MAX_UPLOAD_MB` sınırı + `UPLOAD_STATUS` TTL temizliği (`_prune_upload_status`). CORS varsayılanı yerel UI origin'leri (`AEGIS_CORS_ORIGINS`).
