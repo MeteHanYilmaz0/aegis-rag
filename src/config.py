@@ -86,7 +86,10 @@ MAX_LEAVES = 3
 MAX_DESCENT_CALLS = 8
 # Düz/küçük ağaçta (bu eşiğin altında düğüm) recursive descent atlanır; doğrudan
 # ısı-kapsamlı aramaya geçilir (boşa LLM çağrısını önler — model-agnostik hız).
-DESCENT_MIN_NODES = 25
+# Benchmark'ta AEGIS_DESCENT_MIN_NODES=0 ile her belgede descent zorlanır; aksi halde küçük/düz
+# ağaçlı belgelerde (örn. QASPER makaleleri) ağaç mekanizması hiç çalışmaz ve ablation zinciri
+# "ağaç katkısı 0" diye YANLIŞ sonuç verir (mekanizma kötü değil, hiç koşmadı). Üretimde 25 (hız).
+DESCENT_MIN_NODES = int(os.getenv("AEGIS_DESCENT_MIN_NODES", "25"))
 
 # Ablation (değerlendirme): "none" = tam motor; "flat_rag" = ağaç/descent kapalı, yalnız
 # global vektör top-k → sentez (saf RAG). Aegis vs saf RAG farkını ölçmek için (paper).

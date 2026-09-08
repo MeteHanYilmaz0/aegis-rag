@@ -5,6 +5,7 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.backend import main
+from src import config
 from tests.test_multidoc import FakeDB, FakeLLM
 
 
@@ -106,6 +107,45 @@ class TestBuildQueryContextAblationMeta(unittest.TestCase):
     def test_flat_rag_still_works(self):
         _qa, meta, _ex = main._build_query_context(1, "elma nedir", "m", ablation="flat_rag")
         self.assertEqual(meta["execution_policy"], "Flat RAG (ablation)")
+
+
+class TestDescentRanFlag(unittest.TestCase):
+    """Her yanıt descent'in gerçekten koşup koşmadığını söylemeli (benchmark kapsama kolonu)."""
+
+    def setUp(self):
+        self._orig_db, self._orig_llm = main.db_manager, main.get_llm
+        self._orig_min = config.DESCENT_MIN_NODES
+        main.db_manager = FakeDB()
+        main.get_llm = lambda m=None: FakeLLM(['{"select": [2], "descend": [], "confidence": "HIGH"}'])
+
+    def tearDown(self):
+        main.db_manager, main.get_llm = self._orig_db, self._orig_llm
+        config.DESCENT_MIN_NODES = self._orig_min
+
+    def test_small_tree_default_threshold_skips(self):
+        config.DESCENT_MIN_NODES = 25              # FakeDB belgesi 2 düğüm → atlanır
+        _qa, meta, _ex = main._build_query_context(1, "elma nedir", "m")
+        self.assertFalse(meta["descent_ran"])
+
+    def test_threshold_zero_forces_descent(self):
+        config.DESCENT_MIN_NODES = 0               # benchmark ayarı: her belgede descent
+        _qa, meta, _ex = main._build_query_context(1, "elma nedir", "m")
+        self.assertTrue(meta["descent_ran"])
+
+    def test_flat_rag_never_runs_descent(self):
+        config.DESCENT_MIN_NODES = 0
+        _qa, meta, _ex = main._build_query_context(1, "elma nedir", "m", ablation="flat_rag")
+        self.assertFalse(meta["descent_ran"])
+
+    def test_multi_doc_reports_any(self):
+        config.DESCENT_MIN_NODES = 0
+        main.get_llm = lambda m=None: FakeLLM([
+            '{"documents": [1, 2]}',
+            '{"select": [2], "descend": [], "confidence": "HIGH"}',
+            '{"select": [2], "descend": [], "confidence": "HIGH"}',
+        ])
+        _qa, meta, _ex = main._build_multi_doc_context([1, 2], "elma ve armut", "m")
+        self.assertTrue(meta["descent_ran"])
 
 
 if __name__ == "__main__":

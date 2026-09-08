@@ -553,6 +553,7 @@ def _flat_rag_context(query, reranked_hits, heatmap_scores, trace):
     meta = {
         "selected_node_ids": [], "execution_policy": "Flat RAG (ablation)",
         "fallback_triggered": True, "context_tokens": tokens,
+        "descent_ran": False,
         "heatmap_scores": heatmap_scores, "trace": trace,
     }
     return _synthesis_prompt(query, "\n\n".join(blocks)), meta, _extractive_answer(blocks)
@@ -584,13 +585,13 @@ def _gather_doc_context(document_id: int, query: str, model_name: str,
     `source_label` boşken (tek-belge) çıktı/trace mevcut davranışla birebir aynıdır.
     Doluysa (çok-belge) pasaj/özet blokları ve trace o belgeyle etiketlenir (alıntı atfı).
     `ablation` (Faz 6.6) mekanizmaları kademe kademe kapatır; None/"none" = tam sistem.
-    Döner: dict(has_nodes, blocks, tokens, structural_roots, heatmap_top, heatmap_scores, descent_ok).
+    Döner: dict(has_nodes, blocks, tokens, structural_roots, heatmap_top, heatmap_scores, descent_ok, descent_ran).
     """
     slabel = f"{source_label} · " if source_label else ""   # blok içi etiket öneki
     tp = f"{source_label} " if source_label else ""          # trace satırı öneki
     flags = _ablation_flags(ablation)
     empty = {"has_nodes": False, "blocks": [], "tokens": 0, "structural_roots": set(),
-             "heatmap_top": [], "heatmap_scores": {}, "descent_ok": False}
+             "heatmap_top": [], "heatmap_scores": {}, "descent_ok": False, "descent_ran": False}
 
     nodes = db_manager.get_document_nodes(document_id)
     if not nodes:
@@ -610,7 +611,8 @@ def _gather_doc_context(document_id: int, query: str, model_name: str,
     trace.append(f"🔥 **{tp}Semantik Isı Haritası:** {len(heatmap_scores)} düğüm pozitif eşleşme aldı.")
 
     # 2. Recursive Descent (yeterince zengin ağaçta; düz/küçük ağaçta boşa LLM çağrısını atla).
-    if _should_run_descent(nodes):
+    descent_ran = _should_run_descent(nodes)   # benchmark kapsama kolonu için (Faz 6.6 düzeltme)
+    if descent_ran:
         # Ablation kademesi: ısı ipucu hiç yok (tree_only) / ham ısı (dual) / atalara yayılmış (tam).
         if flags["heat_prop"]:
             descent_heatmap = _aggregate_heatmap(heatmap_scores, children_map)  # ısıyı atalara yay
@@ -686,7 +688,8 @@ def _gather_doc_context(document_id: int, query: str, model_name: str,
 
     return {"has_nodes": True, "blocks": context_blocks, "tokens": tokens,
             "structural_roots": structural_roots, "heatmap_top": heatmap_top,
-            "heatmap_scores": heatmap_scores, "descent_ok": descent_ok}
+            "heatmap_scores": heatmap_scores, "descent_ok": descent_ok,
+            "descent_ran": descent_ran}
 
 
 def _build_query_context(document_id: int, query: str, model_name: str, ablation: str = None):
@@ -726,6 +729,7 @@ def _build_query_context(document_id: int, query: str, model_name: str, ablation
         "execution_policy": policy,
         "ablation": ablation or "none",
         "fallback_triggered": not doc["descent_ok"],
+        "descent_ran": doc["descent_ran"],
         "context_tokens": doc["tokens"],
         "heatmap_scores": doc["heatmap_scores"],
         "trace": trace,
@@ -820,6 +824,7 @@ def _build_multi_doc_context(document_ids: List[int], query: str, model_name: st
     all_blocks: List[str] = []
     total_tokens = 0
     any_descent = False
+    any_ran = False
     for did in selected:
         label = docs_meta.get(did, f"Belge {did}")
         doc = _gather_doc_context(did, query, model_name, query_embedding,
@@ -827,6 +832,7 @@ def _build_multi_doc_context(document_ids: List[int], query: str, model_name: st
         all_blocks.extend(doc["blocks"])
         total_tokens += doc["tokens"]
         any_descent = any_descent or doc["descent_ok"]
+        any_ran = any_ran or doc["descent_ran"]
 
     trace.append(f"📊 **Context Economy (çapraz-belge):** {total_tokens} / {config.TOKEN_BUDGET} yaklaşık token.")
     qa_prompt = _synthesis_prompt(query, "\n\n".join(all_blocks))
@@ -835,6 +841,7 @@ def _build_multi_doc_context(document_ids: List[int], query: str, model_name: st
         "selected_node_ids": [],
         "execution_policy": f"Çapraz-Belge ({len(selected)} belge)",
         "fallback_triggered": not any_descent,
+        "descent_ran": any_ran,
         "context_tokens": total_tokens,
         "heatmap_scores": {},
         "trace": trace,
