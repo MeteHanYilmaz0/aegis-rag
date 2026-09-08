@@ -215,6 +215,26 @@ class TestPrepareContext(_PatchMixin, unittest.TestCase):
                       history=[{"role": "user", "content": "elma nedir"}]))
         self.assertTrue(meta["trace"][0].startswith("📝"))
 
+    def test_context_blocks_hidden_by_default(self):
+        self.set_llm(FakeLLM([]))
+        _qa, meta, _ex = main._prepare_context(self._req(document_id=1))
+        self.assertNotIn("context_blocks", meta)
+        self.assertNotIn("_context_blocks", meta)     # dahili alan sızmaz
+
+    def test_context_blocks_returned_on_request(self):
+        self.set_llm(FakeLLM([]))
+        _qa, meta, _ex = main._prepare_context(self._req(document_id=1, return_context=True))
+        self.assertIn("context_blocks", meta)
+        self.assertTrue(any("elma tatli" in b for b in meta["context_blocks"]))
+
+    def test_context_blocks_multi_doc(self):
+        self.set_llm(FakeLLM(['{"documents": [1, 2]}']))
+        _qa, meta, _ex = main._prepare_context(
+            self._req(document_ids=[1, 2], query="elma ve armut", return_context=True))
+        joined = "\n".join(meta["context_blocks"])
+        self.assertIn("elma tatli", joined)
+        self.assertIn("armut sulu", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

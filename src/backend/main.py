@@ -50,6 +50,7 @@ class QueryRequest(BaseModel):
     model_name: str = config.LLM_MODEL
     ablation: Optional[str] = None    # "flat_rag" → saf RAG modu (ölçüm/benchmark için)
     history: Optional[List[Dict[str, str]]] = None   # önceki sohbet turları (soru yoğunlaştırma)
+    return_context: bool = False      # True → meta'ya `context_blocks` eklenir (retrieval-recall ölçümü)
 
 def check_ollama_status() -> bool:
     """
@@ -554,6 +555,7 @@ def _flat_rag_context(query, reranked_hits, heatmap_scores, trace):
         "selected_node_ids": [], "execution_policy": "Flat RAG (ablation)",
         "fallback_triggered": True, "context_tokens": tokens,
         "descent_ran": False,
+        "_context_blocks": list(blocks),
         "heatmap_scores": heatmap_scores, "trace": trace,
     }
     return _synthesis_prompt(query, "\n\n".join(blocks)), meta, _extractive_answer(blocks)
@@ -732,6 +734,7 @@ def _build_query_context(document_id: int, query: str, model_name: str, ablation
         "descent_ran": doc["descent_ran"],
         "context_tokens": doc["tokens"],
         "heatmap_scores": doc["heatmap_scores"],
+        "_context_blocks": list(doc["blocks"]),
         "trace": trace,
     }
     return qa_prompt, meta, _extractive_answer(doc["blocks"])
@@ -844,6 +847,7 @@ def _build_multi_doc_context(document_ids: List[int], query: str, model_name: st
         "descent_ran": any_ran,
         "context_tokens": total_tokens,
         "heatmap_scores": {},
+        "_context_blocks": list(all_blocks),
         "trace": trace,
     }
     return qa_prompt, meta, _extractive_answer(all_blocks)
@@ -857,6 +861,10 @@ def _prepare_context(payload: QueryRequest):
         result = _build_query_context(doc_ids[0], effective_query, payload.model_name, payload.ablation)
     else:
         result = _build_multi_doc_context(doc_ids, effective_query, payload.model_name)
+    # Dahili bağlam blokları: yalnız açıkça istenirse (benchmark retrieval-recall) yanıta girer.
+    blocks = result[1].pop("_context_blocks", [])
+    if payload.return_context:
+        result[1]["context_blocks"] = blocks
     if effective_query != payload.query:
         result[1]["trace"].insert(0, f"📝 **Soru yoğunlaştırıldı:** '{effective_query}'")
     return result
