@@ -63,7 +63,8 @@ def run_case(case: dict, ablation: str = None) -> dict:
     return {"passed": hit and not bad, "latency": latency, "routing_hit": routing,
             "score": score, "has_gold": bool(expect),
             "policy": data.get("execution_policy", "-"), "tokens": data.get("context_tokens"),
-            "fallback": data.get("fallback_triggered")}
+            "fallback": data.get("fallback_triggered"),
+            "descent_ran": bool(data.get("descent_ran", False))}
 
 
 def _summary(results):
@@ -74,6 +75,7 @@ def _summary(results):
     lats = [r["latency"] for r in results if r.get("latency") is not None]
     scores = [r["score"] for r in results if r.get("has_gold") and r.get("score")]
     agg = metrics.aggregate(scores)
+    ran = sum(1 for r in results if r.get("descent_ran"))
     return {
         "n": n, "passed": passed,
         "pass_rate": (100 * passed / n) if n else 0,
@@ -81,6 +83,7 @@ def _summary(results):
         "avg_latency": (sum(lats) / len(lats)) if lats else 0,
         "p50": metrics.percentile(lats, 50), "p95": metrics.percentile(lats, 95),
         "em": agg["em"], "f1": agg["f1"], "contains": agg["contains"], "scored": agg["n"],
+        "descent_cov": round(100 * ran / n, 1) if n else 0.0,
     }
 
 
@@ -114,7 +117,7 @@ def run_chain(cases):
         s = _summary(results)
         rows.append((mode, label, s))
         print(f"  [zincir] {mode:10s} pass %{s['pass_rate']:.0f} | EM %{s['em']:.1f} | "
-              f"F1 %{s['f1']:.1f} | {s['avg_latency']:.1f}s")
+              f"F1 %{s['f1']:.1f} | descent %{s['descent_cov']:.0f} | {s['avg_latency']:.1f}s")
     return rows
 
 
@@ -134,15 +137,17 @@ def main():
         out = ["# Aegis RAG — Ablation Zinciri (izole katkı)", "",
                f"- **Backend:** {env['backend']}  |  **LLM sağlayıcı:** {env['llm_provider']}",
                f"- **Modeller:** {', '.join(env['models']) or '—'}  |  **Soru:** {len(cases)}", "",
-               "| Kademe | Mekanizma | Pass% | EM% | F1% | Δ F1 | Ort. gecikme | p95 |",
-               "|---|---|---|---|---|---|---|---|"]
+               "| Kademe | Mekanizma | Pass% | EM% | F1% | Δ F1 | Descent% | Ort. gecikme | p95 |",
+               "|---|---|---|---|---|---|---|---|---|"]
         prev_f1 = None
         for mode, label, s in rows:
             delta = "—" if prev_f1 is None else f"{s['f1'] - prev_f1:+.1f}"
             out.append(f"| `{mode}` | {label} | %{s['pass_rate']:.0f} | %{s['em']:.1f} | "
-                       f"%{s['f1']:.1f} | {delta} | {s['avg_latency']:.1f}s | {s['p95']:.1f}s |")
+                       f"%{s['f1']:.1f} | {delta} | %{s['descent_cov']:.0f} | {s['avg_latency']:.1f}s | {s['p95']:.1f}s |")
             prev_f1 = s["f1"]
-        out += ["", "> **Δ F1** = bir önceki kademeye göre izole katkı.",
+        out += ["", "> **Descent%** = descent'in gerçekten koştuğu sorgu oranı. `flat_rag`'da tanım gereği 0; "
+                "diğer kademelerde %100 değilse ağaç mekanizması ölçülmemiştir → AEGIS_DESCENT_MIN_NODES=0 ile yeniden koş.",
+                "> **Δ F1** = bir önceki kademeye göre izole katkı.",
                 "> RAM ölçümü buraya dahil değildir: bellek ağırlıklı olarak model sunucusunda "
                 "(Ollama/vLLM) tutulur; kademeler arasında değişmez. Model-boyutu/RAM eğrisi için "
                 "ölçekleme deneyine (Faz 6.5) bakınız."]
@@ -169,7 +174,8 @@ def main():
             f"- **Backend:** {env['backend']}  |  **LLM sağlayıcı:** {env['llm_provider']}",
             f"- **Modeller:** {', '.join(env['models']) or '—'}", ""]
     out.append(f"- **Soru:** {sf['n']}  |  **Geçen (expect/forbid):** {sf['passed']}/{sf['n']} (%{sf['pass_rate']:.0f})")
-    out.append(f"- **Routing isabeti:** {sf['routing']}")
+    out.append(f"- **Routing isabeti:** {sf['routing']}  |  **Descent kapsama:** %{sf['descent_cov']:.0f} "
+               f"(descent'in gerçekten koştuğu sorgu oranı; <%100 ise AEGIS_DESCENT_MIN_NODES=0 ile koş)")
     out += ["", "## Deterministik Metrikler (LLM-hakem yok; {} altın-cevaplı soru)".format(sf["scored"]), "",
             "| Metrik | Değer |", "|---|---|",
             f"| Exact Match (EM) | %{sf['em']:.1f} |",
@@ -180,9 +186,9 @@ def main():
     if ablation:
         sr = _summary(flat)
         out += ["", "## Ablation: Tam Motor vs Saf RAG", "",
-                "| Mod | Geçen | Pass% | EM% | F1% | Ort. gecikme |", "|---|---|---|---|---|---|",
-                f"| **Aegis (tam motor)** | {sf['passed']}/{sf['n']} | %{sf['pass_rate']:.0f} | %{sf['em']:.1f} | %{sf['f1']:.1f} | {sf['avg_latency']:.1f}s |",
-                f"| Saf RAG (ağaç/descent kapalı) | {sr['passed']}/{sr['n']} | %{sr['pass_rate']:.0f} | %{sr['em']:.1f} | %{sr['f1']:.1f} | {sr['avg_latency']:.1f}s |",
+                "| Mod | Geçen | Pass% | EM% | F1% | Descent% | Ort. gecikme |", "|---|---|---|---|---|---|---|",
+                f"| **Aegis (tam motor)** | {sf['passed']}/{sf['n']} | %{sf['pass_rate']:.0f} | %{sf['em']:.1f} | %{sf['f1']:.1f} | %{sf['descent_cov']:.0f} | {sf['avg_latency']:.1f}s |",
+                f"| Saf RAG (ağaç/descent kapalı) | {sr['passed']}/{sr['n']} | %{sr['pass_rate']:.0f} | %{sr['em']:.1f} | %{sr['f1']:.1f} | %{sr['descent_cov']:.0f} | {sr['avg_latency']:.1f}s |",
                 "", f"> **Fark:** Aegis, saf RAG'a göre **+{sf['pass_rate'] - sr['pass_rate']:.0f} puan** pass, **+{sf['f1'] - sr['f1']:.1f} puan** F1."]
     open(REPORT_PATH, "w", encoding="utf-8").write("\n".join(out))
     print(f"\n[Rapor] aegis_benchmark_report.md")
