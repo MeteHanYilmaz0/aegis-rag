@@ -138,14 +138,28 @@ class TestDescentRanFlag(unittest.TestCase):
         self.assertFalse(meta["descent_ran"])
 
     def test_multi_doc_reports_any(self):
-        config.DESCENT_MIN_NODES = 0
-        main.get_llm = lambda m=None: FakeLLM([
-            '{"documents": [1, 2]}',
-            '{"select": [2], "descend": [], "confidence": "HIGH"}',
-            '{"select": [2], "descend": [], "confidence": "HIGH"}',
-        ])
+        # ANY semantiği: belge 1 (2 düğüm) eşik altı → descent atlanır; belge 2'ye üçüncü bir
+        # düğüm eklenir (3 düğüm) → eşik 3 ile yalnız belge 2 descent koşar. Sonuç True olmalı.
+        # (Kod `and` kullansaydı bu test False verirdi → any/all ayrımı gerçekten doğrulanıyor.)
+        db = FakeDB()
+        db.nodes[2].append({"id": 3, "heading": "Armut Ek", "level": 2, "parent_id": 1,
+                            "path": "Armut Bölümü > Armut Ek", "is_leaf": 1,
+                            "summary": "armut ek", "content": "armut ekstra bilgi"})
+        main.db_manager = db
+        config.DESCENT_MIN_NODES = 3
+        llm = FakeLLM(['{"documents": [1, 2]}',
+                       '{"select": [2], "descend": [], "confidence": "HIGH"}'])
+        main.get_llm = lambda m=None: llm          # TEK örnek: yanıt kuyruğu sırayla tüketilir
         _qa, meta, _ex = main._build_multi_doc_context([1, 2], "elma ve armut", "m")
         self.assertTrue(meta["descent_ran"])
+
+    def test_multi_doc_reports_false_when_none_ran(self):
+        # Kontrol: iki belge de eşik altı → hiçbirinde descent koşmaz → False.
+        config.DESCENT_MIN_NODES = 25
+        llm = FakeLLM(['{"documents": [1, 2]}'])
+        main.get_llm = lambda m=None: llm
+        _qa, meta, _ex = main._build_multi_doc_context([1, 2], "elma ve armut", "m")
+        self.assertFalse(meta["descent_ran"])
 
 
 if __name__ == "__main__":
