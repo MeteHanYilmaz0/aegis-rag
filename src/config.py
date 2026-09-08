@@ -100,6 +100,11 @@ ABLATION = os.getenv("AEGIS_ABLATION", "none")
 # GERİ GELMEZ (testlerde güvenilmezdi) — bu tamamen deterministik bir değerlendirme aracıdır.
 GROUNDING_MIN_OVERLAP = float(os.getenv("AEGIS_GROUNDING_MIN_OVERLAP", "0.5"))
 
+# Retrieval-recall (Faz 6.2 düzeltme): altın kanıt paragrafının karakter n-gram'larının bu oranı
+# bağlamda geçiyorsa "bulundu" sayılır. Cevap-F1'den bağımsız, tezi ("yapı doğru yeri bulur")
+# doğrudan ölçen deterministik metrik. 0.5 = paragrafın en az yarısı retrieve edilmiş.
+EVIDENCE_MATCH_THRESHOLD = float(os.getenv("AEGIS_EVIDENCE_MATCH_THRESHOLD", "0.5"))
+
 # --- Zaman aşımları (saniye) ---
 OLLAMA_HEALTH_TIMEOUT = 2.5
 OLLAMA_GENERATE_TIMEOUT = 60

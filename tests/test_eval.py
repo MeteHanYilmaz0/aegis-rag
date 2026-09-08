@@ -41,6 +41,35 @@ class TestMetrics(unittest.TestCase):
         self.assertEqual(metrics.percentile([], 95), 0.0)
 
 
+class TestEvidenceRecall(unittest.TestCase):
+    CTX = ("--- Pasaj (Method) ---\nWe evaluate flight risk using the Iowa Mesonet weather archive "
+           "and seven signal features.\n\n--- Pasaj (Data) ---\nThe dataset spans 2015 to 2021.")
+
+    def test_verbatim_evidence_hits(self):
+        self.assertTrue(metrics.evidence_hit(
+            "We evaluate flight risk using the Iowa Mesonet weather archive", self.CTX))
+
+    def test_unrelated_evidence_misses(self):
+        self.assertFalse(metrics.evidence_hit(
+            "Quarterly revenue increased by twelve percent year over year.", self.CTX))
+
+    def test_recall_fraction(self):
+        r = metrics.evidence_recall(self.CTX, [
+            "The dataset spans 2015 to 2021.",                       # var
+            "Quarterly revenue increased by twelve percent.",        # yok
+        ])
+        self.assertEqual(r, 0.5)
+
+    def test_recall_empty_evidence_is_zero(self):
+        self.assertEqual(metrics.evidence_recall(self.CTX, []), 0.0)
+
+    def test_threshold_override(self):
+        # Yarısı geçen bir kanıt: eşik 0.9'da miss, 0.3'te hit.
+        half = "We evaluate flight risk using the Iowa Mesonet weather archive and nothing else at all here"
+        self.assertFalse(metrics.evidence_hit(half, self.CTX, threshold=0.9))
+        self.assertTrue(metrics.evidence_hit(half, self.CTX, threshold=0.3))
+
+
 class TestFinanceBenchLoader(unittest.TestCase):
     def test_load(self):
         rows = [

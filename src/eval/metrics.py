@@ -10,6 +10,9 @@ import unicodedata
 from collections import Counter
 from typing import Dict, List
 
+from src import config
+from src.engine.rerank import char_ngrams, _containment
+
 _ARTICLES = {"a", "an", "the"}
 
 
@@ -82,3 +85,23 @@ def percentile(values: List[float], q: float) -> float:
     vs = sorted(values)
     idx = min(len(vs) - 1, max(0, int(round((q / 100.0) * (len(vs) - 1)))))
     return round(vs[idx], 3)
+
+
+def evidence_hit(evidence: str, context: str, threshold: float = None) -> bool:
+    """
+    Altın kanıt paragrafı bağlamda bulundu mu? Karakter n-gram containment (kanıtın ne kadarı
+    bağlamda geçiyor) eşiği aşarsa True. Chunk'lama paragrafı bölse bile kısmi eşleşmeyi yakalar.
+    """
+    threshold = config.EVIDENCE_MATCH_THRESHOLD if threshold is None else threshold
+    if not (evidence or "").strip() or not (context or "").strip():
+        return False
+    return _containment(char_ngrams(evidence), char_ngrams(context)) >= threshold
+
+
+def evidence_recall(context: str, evidences: List[str], threshold: float = None) -> float:
+    """Altın kanıtların bağlamda bulunma oranı [0,1]. Kanıt yoksa 0.0 (ölçülemedi)."""
+    evidences = [e for e in (evidences or []) if (e or "").strip()]
+    if not evidences:
+        return 0.0
+    hits = sum(1 for e in evidences if evidence_hit(e, context, threshold))
+    return round(hits / len(evidences), 4)
