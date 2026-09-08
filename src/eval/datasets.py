@@ -98,16 +98,34 @@ def load_qasper(data: Dict[str, dict]) -> List[Record]:
 
 
 def qasper_paper_markdown(paper: dict) -> str:
-    """Bir QASPER paper'ını indekslenebilir Markdown'a çevirir (başlık + abstract + bölümler)."""
+    """
+    Bir QASPER paper'ını indekslenebilir Markdown'a çevirir (başlık + abstract + bölümler).
+
+    QASPER `section_name` alanı `"A ::: B ::: C"` biçiminde hiyerarşi taşır. Bu hiyerarşi
+    Markdown seviyesine çevrilir (`## A`, `### B`, `#### C`); böylece Aegis GERÇEK belge
+    yapısını görür (düz ağaç → descent hiç koşmaz sorunu). Tekrar eden üst parçalar yalnız
+    bir kez yazılır; ebeveyni hiç görünmemiş alt-bölüm için ebeveyn başlığı üretilir.
+    """
     lines = []
     if paper.get("title"):
         lines.append(f"# {paper['title'].strip()}")
     if paper.get("abstract"):
         lines += ["", "## Abstract", "", paper["abstract"].strip()]
+
+    emitted = []   # şu ana kadar yazılmış başlık yolu (parça listesi)
     for sec in (paper.get("full_text") or []):
-        name = (sec.get("section_name") or "").strip()
-        if name:
-            lines += ["", f"## {name}"]
+        raw = (sec.get("section_name") or "").strip()
+        parts = [p.strip() for p in raw.split(":::") if p.strip()] if raw else []
+        if parts:
+            # Ortak önek uzunluğu: yazılmış yol ile yeni yolun ilk kaç parçası aynı?
+            common = 0
+            while common < min(len(parts), len(emitted)) and parts[common] == emitted[common]:
+                common += 1
+            # Ortak önekten sonrasını (ebeveynler dahil) yaz → yetim alt-bölüm ebeveyn kazanır.
+            for depth in range(common, len(parts)):
+                level = min(depth + 2, 6)          # ilk parça ## (H2), sonra ###, #### ... (H6 tavan)
+                lines += ["", f"{'#' * level} {parts[depth]}"]
+            emitted = parts
         for para in (sec.get("paragraphs") or []):
             if para and para.strip():
                 lines += ["", para.strip()]

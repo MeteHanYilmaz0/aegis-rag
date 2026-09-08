@@ -91,6 +91,35 @@ class TestQasperLoader(unittest.TestCase):
         self.assertIn("## Introduction", md)
         self.assertIn("We build a tree.", md)
 
+    def test_paper_markdown_nested_sections(self):
+        # " ::: " ayraçları iç içe başlığa çevrilir; tekrar eden üst parça bir kez yazılır.
+        paper = {
+            "title": "T",
+            "abstract": "A.",
+            "full_text": [
+                {"section_name": "Experiments", "paragraphs": ["p0"]},
+                {"section_name": "Experiments ::: Setup", "paragraphs": ["p1"]},
+                {"section_name": "Experiments ::: Setup ::: Datasets", "paragraphs": ["p2"]},
+                {"section_name": "Experiments ::: Results", "paragraphs": ["p3"]},
+                {"section_name": "Conclusion", "paragraphs": ["p4"]},
+            ],
+        }
+        md = datasets.qasper_paper_markdown(paper)
+        lines = [l for l in md.split("\n") if l.startswith("#")]
+        self.assertEqual(lines, [
+            "# T", "## Abstract",
+            "## Experiments", "### Setup", "#### Datasets", "### Results",
+            "## Conclusion",
+        ])
+        self.assertIn("p2", md)
+
+    def test_paper_markdown_orphan_subsection_gets_parent(self):
+        # Üst bölüm hiç görünmeden alt-bölüm gelirse ebeveyn başlığı üretilir (ağaç kopmasın).
+        paper = {"full_text": [{"section_name": "Method ::: Model", "paragraphs": ["x"]}]}
+        md = datasets.qasper_paper_markdown(paper)
+        self.assertIn("## Method", md)
+        self.assertIn("### Model", md)
+
 
 class TestToGoldenSet(unittest.TestCase):
     def test_conversion_and_skip(self):
