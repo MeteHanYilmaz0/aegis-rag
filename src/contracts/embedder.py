@@ -91,8 +91,29 @@ class OpenAICompatEmbedder(BaseEmbedder):
             raise RuntimeError(
                 f"Embedding endpoint '{self.base_url}' yanıt vermedi (HTTP {response.status_code})."
             )
-        data = response.json()["data"]
-        return [item["embedding"] for item in data]
+        payload = response.json()
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, list) or len(data) != len(texts):
+            raise RuntimeError("Embedding yanıtında her girdi için bir vektör bekleniyor.")
+
+        # Chroma, pasajları ve vektörleri konumlarına göre eşler. Yanıt sırası
+        # değişse bile her vektör kendi girdisine ait olmalı.
+        by_index = {}
+        for item in data:
+            vector = item.get("embedding") if isinstance(item, dict) else None
+            if not isinstance(vector, list) or not vector:
+                raise RuntimeError("Embedding yanıtında eksik veya geçersiz vektör.")
+            if "index" in item:
+                index = item["index"]
+                if type(index) is not int or not 0 <= index < len(texts) or index in by_index:
+                    raise RuntimeError("Embedding yanıtında geçersiz veya yinelenen indeks.")
+                by_index[index] = vector
+
+        if not by_index:  # İndeks göndermeyen yerel sağlayıcılarla geriye uyum.
+            return [item["embedding"] for item in data]
+        if len(by_index) != len(texts):
+            raise RuntimeError("Embedding yanıtında bazı vektörlerin indeksi eksik.")
+        return [by_index[i] for i in range(len(texts))]
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         return self._embed_batch(texts) if texts else []
