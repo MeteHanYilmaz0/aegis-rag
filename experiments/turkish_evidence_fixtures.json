@@ -1,0 +1,112 @@
+{
+  "documents": [
+    {
+      "id": "rulo",
+      "title": "Kurgusal makara kataloğu",
+      "sections": [
+        {
+          "heading": "Kart hazırlığı",
+          "passages": [
+            {"id": "rulo.a1", "text": "Mavi etiketli makaranın etiketi doğu rafında hazırlanır. Asılı kart, katalog kodunun ilk iki harfini taşır; görevli kartı akşam olmadan söker."},
+            {"id": "rulo.a2", "text": "Kayıt satırının gri alanı tezgâh koduyla doldurulur. Eksik kodlu satır önce taslağa döner, sonra görevli tarafından yavaşça elle yeniden yazılır."},
+            {"id": "rulo.a3", "text": "Boş tepsi, her sayım sonunda üst çekmeceye bırakılır. Çekmeceye konan tepsinin sarı kapağı taşıma boyunca açık kalır ve ayrıca kilitlenmez."},
+            {"id": "rulo.a4", "text": "Kartın görüntüsü PNG biçimine çevrilir; gece sayacı saat dokuzda başlar. Görüntü ve sayaç kaydı çalışma ekranında da yan yana görünür."}
+          ]
+        },
+        {
+          "heading": "Kayıt saklama",
+          "passages": [
+            {"id": "rulo.b1", "text": "Satır gönderildikten sonra sayaç kaydı üç gün saklanır. Üçüncü günün sonunda eski kayıt okunur, ancak yenisi onun hemen üzerine yazılmaz."},
+            {"id": "rulo.b2", "text": "Alt çekmecede yalnız mühürlü tepsi durur; tepsi kolunun küçük işareti silinince görevli yeni bir işaret çizer ve eski rengi değiştirmez."},
+            {"id": "rulo.b3", "text": "Gece rulosunun ambalajına yeşil çizgi elle basılır. Geri dönen rulolar ayrı sepete alınır ve gözlem listesinde baş harfe göre sıralanır."},
+            {"id": "rulo.b4", "text": "Ekran kapanırken son ayar yerelde kalır. Sonraki vardiyada görevli kadranı sıfıra çevirip boş bir kontrol sayfası açar ve tarih atar."}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lamba",
+      "title": "Kurgusal sahne lambası deneme defteri",
+      "sections": [
+        {
+          "heading": "Ölçüm",
+          "passages": [
+            {"id": "lamba.a1", "text": "Kum rengi kol, ölçümün başında sola çevrilir. Kolun yanındaki ince işaret yanlış yöne dönüşü gösterir, ancak ölçüm sayacını doğrudan değiştirmez."},
+            {"id": "lamba.a2", "text": "Ses ayarı öğleden önce sessiz konumdadır. Masada küçük bir zil vardır; zil yalnızca sandık geri taşınırken duyulur ve not edilmez."},
+            {"id": "lamba.a3", "text": "Tavandaki kâğıt işaret cetvele bakar. Her çevrim sonunda görevli işaretin açısını cetvele yazar ve ertesi denemede aynı kâğıdı yeniden kullanır."},
+            {"id": "lamba.a4", "text": "Küçük ölçüm gözü bordo filtre kullanır. Duruş günlüğünün yedeği dosya kökünde tutulur; vardiya sonunda görevli yedeğe kısa bir not ekler."}
+          ]
+        },
+        {
+          "heading": "Yeniden başlatma",
+          "passages": [
+            {"id": "lamba.b1", "text": "Yeniden başlatmada deneme numarası birden başlar. Eski denemeler arşiv ekranında tutulur ve mavi düğme, o ekrandaki son denemeyi tekrar gösterir."},
+            {"id": "lamba.b2", "text": "Günlük, koridordaki kâğıt kutuda saklanmaz. Orada yalnız teslim fişleri bulunur; fişleri getiren kişi her akşam yine aynı giriş kapısını kullanır."},
+            {"id": "lamba.b3", "text": "İkinci aşamada büyük filtre beyaz çerçevenin önüne takılır. Kum rengi çerçeve rafta kalır; küçük parçalar sayım sonuna kadar raftan alınmaz."},
+            {"id": "lamba.b4", "text": "Kapak açıkken masanın sağındaki gösterge koyu görünür. Kapak kapatılınca görevli göstergeyi izlemek yerine soldaki not şeridini kaldırır ve dikkatle katlar."}
+          ]
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "kart-ve-gorsel",
+      "document_id": "rulo",
+      "question": "Mavi etiketli makaranın etiketi hangi rafta hazırlanır ve kartın görüntüsü hangi biçime çevrilir?",
+      "required": ["rulo.a1", "rulo.a4"]
+    },
+    {
+      "id": "gece-ve-saklama",
+      "document_id": "rulo",
+      "question": "Gece sayacı saat kaçta başlar ve satır gönderildikten sonra sayaç kaydı kaç gün saklanır?",
+      "required": ["rulo.a4", "rulo.b1"]
+    },
+    {
+      "id": "gri-alan",
+      "document_id": "rulo",
+      "question": "Kayıt satırının gri alanı neyle doldurulur?",
+      "required": ["rulo.a2"]
+    },
+    {
+      "id": "kol-ve-goz",
+      "document_id": "lamba",
+      "question": "Kum rengi kol ölçümün başında nereye çevrilir ve küçük ölçüm gözünün filtresi hangi renktir?",
+      "required": ["lamba.a1", "lamba.a4"]
+    },
+    {
+      "id": "yedek-ve-numara",
+      "document_id": "lamba",
+      "question": "Duruş günlüğünün yedeği nerededir ve yeniden başlatmada deneme numarası kaçtan başlar?",
+      "required": ["lamba.a4", "lamba.b1"]
+    },
+    {
+      "id": "saklama-ve-kadran",
+      "document_id": "rulo",
+      "question": "Satır gönderildikten sonra sayaç kaydı kaç gün saklanır ve sonraki vardiyada görevli kadranı hangi değere çevirir?",
+      "required": ["rulo.b1", "rulo.b4"]
+    },
+    {
+      "id": "baslatma-ve-serit",
+      "document_id": "lamba",
+      "question": "Yeniden başlatmada deneme numarası kaçtan başlar ve kapak kapatıldığında görevli hangi not şeridini kaldırır?",
+      "required": ["lamba.b1", "lamba.b4"]
+    },
+    {
+      "id": "cetvel",
+      "document_id": "lamba",
+      "question": "Çevrim sonunda görevli kâğıt işaretin nesini cetvele yazar?",
+      "required": ["lamba.a3"]
+    }
+  ],
+  "missing_pairs": [
+    {
+      "paired_with": "gece-ve-saklama",
+      "omitted": "rulo.b1"
+    },
+    {
+      "paired_with": "cetvel",
+      "omitted": "lamba.a3"
+    }
+  ]
+}
