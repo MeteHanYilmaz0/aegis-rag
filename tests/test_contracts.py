@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 import os
 import sys
 
@@ -72,6 +73,63 @@ class TestLLMEmbedderFactory(unittest.TestCase):
     def test_nomic_prefix(self):
         self.assertEqual(OllamaEmbedder(model="nomic-embed-text").query_prefix, "search_query: ")
         self.assertEqual(OllamaEmbedder(model="bge-m3").query_prefix, "")
+
+
+class TestOpenAICompatBatch(unittest.TestCase):
+    def setUp(self):
+        self.embedder = OpenAICompatEmbedder(model="test", base_url="http://localhost/v1")
+        post = patch("src.contracts.embedder.requests.post")
+        self.addCleanup(post.stop)
+        self.post = post.start()
+        self.post.return_value.status_code = 200
+
+    def _respond(self, data):
+        self.post.return_value.json.return_value = {"data": data}
+
+    def test_vectors_follow_input_not_response_order(self):
+        self._respond([{"index": 2, "embedding": [3.0]},
+                       {"index": 0, "embedding": [1.0]},
+                       {"index": 1, "embedding": [2.0]}])
+        texts = ["ilk", "ikinci", "son"]
+        self.assertEqual(self.embedder.embed_documents(texts), [[1.0], [2.0], [3.0]])
+        self.assertEqual(self.post.call_args.kwargs["json"]["input"], texts)
+
+    def test_indexless_provider_preserves_response_order(self):
+        self._respond([{"embedding": [2.0]}, {"embedding": [1.0]}])
+        self.assertEqual(self.embedder.embed_documents(["a", "b"]), [[2.0], [1.0]])
+
+    def test_invalid_or_partial_indices_fail_before_indexing(self):
+        for indices in [(0, 0), (-1, 0), (0, 2), (0, True), (0, "1"), (0, None)]:
+            with self.subTest(indices=indices):
+                self._respond([{"index": i, "embedding": [1.0]} for i in indices])
+                with self.assertRaises(RuntimeError):
+                    self.embedder.embed_documents(["a", "b"])
+        self._respond([{"embedding": [1.0]}, {"index": 1, "embedding": [2.0]}])
+        with self.assertRaises(RuntimeError):
+            self.embedder.embed_documents(["a", "b"])
+
+    def test_vector_count_must_match_input_even_without_indices(self):
+        for count in (0, 1, 3):
+            with self.subTest(count=count):
+                self._respond([{"embedding": [1.0]}] * count)
+                with self.assertRaises(RuntimeError):
+                    self.embedder.embed_documents(["a", "b"])
+
+    def test_malformed_rows_are_rejected(self):
+        for data in (None, [None], [{}], [{"embedding": []}], [{"embedding": "abc"}]):
+            with self.subTest(data=data):
+                self._respond(data)
+                with self.assertRaises(RuntimeError):
+                    self.embedder.embed_query("soru")
+
+    def test_query_and_empty_batch(self):
+        self.assertEqual(self.embedder.embed_documents([]), [])
+        self.post.assert_not_called()
+        self._respond([{"index": 0, "embedding": [1.0, 2.0]}])
+        self.assertEqual(self.embedder.embed_query("soru"), [1.0, 2.0])
+        self._respond([])
+        with self.assertRaises(RuntimeError):
+            self.embedder.embed_query("soru")
 
 
 if __name__ == "__main__":
