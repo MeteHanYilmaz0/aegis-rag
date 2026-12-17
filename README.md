@@ -9,6 +9,39 @@ Klasik "her şeyi vektöre göm, top-k getir" RAG'ından farkı **çift hatlı (
 
 İki hat **kesişir**: ağaç "NEREDE"yi (kaba navigasyon), vektör "TAM CÜMLE"yi (yaprak-içi arama) çözer. Böylece sistem, ağır akıl yürütmeyi pahalı LLM yerine deterministik DB/yapı katmanına yıkar — bu sayede **mütevazı yerel modellerle (8B) bile** iyi sonuç verir.
 
+## CPU ile hızlı başlangıç: Türkçe kanıt pilotu
+
+Ollama'yı veya uygulama bağımlılıklarını kurmadan önce, Python ile depo
+kökünden mevcut pilotu çalıştırabilirsiniz:
+
+```bash
+python -S -B -m experiments.turkish_evidence_pilot
+```
+
+Pilot CPU'da çalışır; ek paket, model, API anahtarı, ağ bağlantısı veya PDF
+gerektirmez. İki kurgusal Türkçe belge ve sekiz soru kullanır. Doğru belge
+önceden verilir; deney belgeler arası aramayı veya cevap üretimini değil,
+işaretli kanıt pasajlarının bağlama sığıp sığmadığını karşılaştırır.
+
+- **Sabit bütçe:** Her denemede 3 pasaj, toplam 60 kelime (model tokenı değil).
+- **Örnek sonuç:** `summary.all_answerable` içindeki belge bazlı sayılar
+  toplandığında, sekiz sentetik soruda düz seçim 8/8, komşuluk ve başlık ağacı
+  ayrı ayrı 6/8 tam kanıt paketler. Bu, genel sıralama, model doğruluğu veya
+  üretim performansı ölçümü değildir.
+- **Veri özeti:** JSON çıktısındaki `fixture_sha256`, okunan veri dosyasının
+  SHA-256 özetidir. Depodaki LF satır sonları korunursa beklenen değer
+  `77be122ea5de1a9ead98eecde43b3b4b89256d40eb0fcdd96315025a2d594d30`.
+  Git satır sonlarını dönüştürürse özet değişebilir.
+
+İsteğe bağlı, yine CPU'da hedefli testler:
+
+```bash
+python -S -B -m unittest tests.test_turkish_evidence_pilot tests.test_rerank
+```
+
+[Yöntem, tüm kollar ve sınırlar](experiments/README.md) ·
+[Pinli pilot kaynak revizyonu](https://github.com/MeteHanYilmaz0/aegis-rag/tree/82a336cdfc06c18a556830a6a4ab69e6007bbd95).
+
 ## Özellikler
 - **%100 yerel ve gizli** — hiçbir veri dışarı çıkmaz.
 - **Recursive descent navigasyon** — büyük belgelerde LLM'i yormadan doğru bölüme iniş.
