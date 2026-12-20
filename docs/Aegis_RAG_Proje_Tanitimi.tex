@@ -1,0 +1,402 @@
+% !TEX program = xelatex
+% Aegis RAG — Proje Tanıtım Dokümanı
+% Derleme: tectonic docs/Aegis_RAG_Proje_Tanitimi.tex   (veya Overleaf'te XeLaTeX)
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage[a4paper,margin=2.3cm,top=2.2cm,bottom=2.4cm]{geometry}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usepackage{fancyhdr}
+\usepackage{needspace}
+\usepackage[hidelinks]{hyperref}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+
+% --- Renk paleti ---
+\definecolor{aegisdark}{HTML}{1B2A41}
+\definecolor{aegisblue}{HTML}{2E6F9E}
+\definecolor{aegisaccent}{HTML}{C77D33}
+\definecolor{aegisgray}{HTML}{5B6670}
+\definecolor{aegislight}{HTML}{EEF2F6}
+
+% --- Başlık biçimleri ---
+\titleformat{\section}{\Large\bfseries\color{aegisdark}}{\thesection.}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.4em}{0.6em}
+\titleformat{\subsection}{\large\bfseries\color{aegisblue}}{\thesubsection}{0.6em}{}
+\titlespacing*{\subsection}{0pt}{1.0em}{0.4em}
+
+% --- Sayfa başlık/altlık ---
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+\fancyhead[L]{\small\color{aegisgray}Aegis RAG — Yerel Çift Hatlı Belge Zekâsı}
+\fancyhead[R]{\small\color{aegisgray}\thepage}
+
+% --- Yardımcı komutlar ---
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\term}[1]{\textbf{\color{aegisdark}#1}}
+
+\setlist[itemize]{leftmargin=1.3em,itemsep=0.25em,topsep=0.35em}
+\setlist[enumerate]{leftmargin=1.5em,itemsep=0.3em,topsep=0.35em}
+
+\begin{document}
+
+% =====================================================================
+% KAPAK
+% =====================================================================
+\begin{titlepage}
+\centering
+\vspace*{2.2cm}
+
+{\color{aegisaccent}\rule{\textwidth}{2pt}}\\[0.8em]
+
+{\fontsize{30}{36}\selectfont\bfseries\color{aegisdark} Aegis RAG\par}
+\vspace{0.5em}
+{\Large\color{aegisblue} Yerel Donanımda Çalışan Çift Hatlı\\[0.2em] Belge Soru--Cevap Motoru\par}
+\vspace{0.7em}
+{\color{aegisaccent}\rule{\textwidth}{2pt}}
+
+\vspace{1.8cm}
+
+\begin{minipage}{0.85\textwidth}
+\centering\large\color{aegisgray}
+\itshape
+Belge zekâsının pahalı akıl yürütme yükünü büyük dil modelinden alıp
+deterministik veri yapılarına devreden, buluta hiç veri göndermeyen,
+16 GB'lık bir dizüstü bilgisayarda uçtan uca çalışan bir mimari.
+\end{minipage}
+
+\vspace{2.6cm}
+
+\begin{tabular}{@{}r@{\hspace{1.2em}}l@{}}
+\textbf{\color{aegisdark}Geliştirici} & Mete Han Yılmaz \\[0.35em]
+\textbf{\color{aegisdark}Depo} & \code{github.com/MeteHanYilmaz0/aegis-rag} \\[0.35em]
+\textbf{\color{aegisdark}Doküman türü} & Teknik proje tanıtımı \\[0.35em]
+\textbf{\color{aegisdark}Durum} & Çalışır durumda; değerlendirme aşamasında \\
+\end{tabular}
+
+\vfill
+{\small\color{aegisgray} Bu doküman projenin mimarisini, mühendislik kararlarını ve mevcut
+olgunluk seviyesini tanıtır.}
+\end{titlepage}
+
+% =====================================================================
+\section{Yönetici Özeti}
+
+\term{Aegis RAG}, kurumsal belgeler üzerinde doğal dille soru sorulmasını sağlayan,
+\textbf{tamamen yerel çalışan} bir belge zekâsı motorudur. Sistemin hiçbir bileşeni bulut
+servisi kullanmaz: dil modeli, gömme (embedding) modeli ve iki veri tabanı da kullanıcının
+kendi donanımında çalışır. Belge, cihazdan hiç çıkmaz.
+
+Projenin teknik ayırt edici yanı, yaygın RAG (Retrieval-Augmented Generation) yaklaşımından
+ayrılan \term{çift hatlı (dual-pipeline)} mimarisidir:
+
+\begin{itemize}
+  \item \term{Yapısal hat} --- PDF'ten çıkarılan \emph{hiyerarşik başlık ağacı}. Dil modeli,
+        cevabı doğrudan üretmeye çalışmak yerine, bu ağaç üzerinde \emph{hangi bölümü
+        okuyacağına} karar verir (\emph{recursive descent} navigasyonu).
+  \item \term{Semantik hat} --- Vektör veri tabanı araması. Yapısal hattın seçtiği bölümün
+        \emph{içinde} ilgili pasajları bulur.
+\end{itemize}
+
+İki hat, ortak düğüm kimlikleri üzerinden kesişir. Sonuç: dil modeline verilen bağlam hem
+küçük hem de isabetlidir; bu sayede \textbf{8 milyar parametrelik mütevazı bir yerel model}
+ile, çok daha büyük modellerin gerektirdiği ``her şeyi bağlama doldur'' yaklaşımına alternatif
+üretilebilir.
+
+\begin{tcolorbox}[colback=aegislight,colframe=aegisblue,boxrule=0.8pt,arc=2pt,
+                  left=8pt,right=8pt,top=6pt,bottom=6pt]
+\textbf{Tek cümlelik tez:} \emph{Kaliteyi modelin büyüklüğü değil, bağlamın nasıl
+seçildiği taşır} --- ve bağlam seçimi, belgenin kendi yapısı kullanılarak
+deterministik biçimde yapılabilir.
+\end{tcolorbox}
+
+% =====================================================================
+\section{Problem: Klasik RAG Nerede Kırılıyor?}
+
+Yaygın RAG kurulumu belgeyi sabit boyutlu parçalara böler, hepsini vektöre gömer ve soruya en
+yakın $k$ parçayı getirir. Bu yaklaşım pratikte üç yerde kırılır:
+
+\begin{enumerate}
+  \item \term{Yapı kaybı.} Belge düz bir metin yığınına indirgenir. ``3.4 numaralı bölümde ne
+        anlatılıyor?'' ya da ``Risk Yönetimi başlığı altındaki tüm maddeleri listele'' gibi
+        \emph{yapısal} sorular, benzerlik aramasıyla güvenilir biçimde cevaplanamaz.
+  \item \term{Bağlam israfı.} Getirilen parçaların çoğu ilgisizdir; bağlam penceresi dolar,
+        gecikme ve bellek tüketimi artar. Yerel donanımda bu, doğrudan bir tıkanma noktasıdır.
+  \item \term{Gizlilik.} Sektörde yaygın çözümler belgeyi bir bulut API'sine gönderir. Hukuk,
+        sağlık, savunma ve kamu gibi alanlarda bu tek başına engelleyici bir kısıttır.
+\end{enumerate}
+
+Aegis, üç problemi de tek bir tasarım kararıyla ele alır: \emph{belgenin kendi hiyerarşisini
+birinci sınıf veri yapısı olarak saklamak ve navigasyonu bu yapı üzerinde yapmak.}
+
+% =====================================================================
+\Needspace*{22\baselineskip}
+\section{Mimari}
+
+\subsection{Genel Akış}
+
+\vspace{0.4em}
+\begin{center}
+\begin{tikzpicture}[
+  node distance=0.5cm,
+  box/.style={draw=aegisblue,fill=aegislight,rounded corners=2pt,
+              minimum height=0.95cm,align=center,font=\scriptsize,inner sep=4pt},
+  dbox/.style={draw=aegisaccent,fill=white,rounded corners=2pt,
+               minimum height=0.95cm,align=center,font=\scriptsize,inner sep=4pt},
+  ar/.style={-{Stealth[length=2.2mm]},draw=aegisgray,thick}
+]
+% İndeksleme satırı
+\node[box] (pdf) {Belge\\(PDF / MD)};
+\node[box,right=of pdf] (parse) {Katmanlı Parser\\Docling / PyMuPDF};
+\node[box,right=of parse] (tree) {Hiyerarşik ağaç\\+ düğüm özetleri};
+\node[dbox,above right=0.3cm and 0.8cm of tree] (sql) {SQLite\\yapısal hat};
+\node[dbox,below right=0.3cm and 0.8cm of tree] (chroma) {ChromaDB\\semantik hat};
+
+\draw[ar] (pdf) -- (parse);
+\draw[ar] (parse) -- (tree);
+\draw[ar] (tree) -- (sql);
+\draw[ar] (tree) -- (chroma);
+
+% Sorgu satırı
+\node[box,below=2.6cm of pdf] (q) {Soru};
+\node[box,right=of q] (heat) {Isı haritası\\hibrit sıralama};
+\node[box,right=of heat] (desc) {Recursive\\descent};
+\node[box,right=of desc] (scope) {Kapsam içi\\pasaj arama};
+\node[box,right=of scope] (syn) {Alıntılı\\sentez};
+
+\draw[ar] (q) -- (heat);
+\draw[ar] (heat) -- (desc);
+\draw[ar] (desc) -- (scope);
+\draw[ar] (scope) -- (syn);
+
+\draw[ar,dashed,draw=aegisaccent] (sql.south) .. controls +(0,-1.3) .. (desc.north);
+\draw[ar,dashed,draw=aegisaccent] (chroma.south) .. controls +(0,-0.9) .. (scope.north);
+
+\node[font=\scriptsize\itshape,color=aegisgray,above=0.15cm of pdf] {İndeksleme};
+\node[font=\scriptsize\itshape,color=aegisgray,above=0.15cm of q] {Sorgu};
+\end{tikzpicture}
+\end{center}
+\vspace{0.3em}
+
+\subsection{Parse Katmanı --- Fail-Safe ve Katmanlı}
+
+Belgeden hiyerarşi çıkarmak, sistemin en kırılgan adımıdır; bu yüzden \term{katmanlı ve
+düşmeye dayanıklı} tasarlandı. Sırasıyla denenir:
+
+\begin{enumerate}
+  \item \term{Gömülü içindekiler tablosu} --- yalnızca \emph{güvenilirse} kullanılır. Bir
+        doğrulama kapısı (en az üç giriş \emph{ve} en büyük bölümün belgenin \%25'inden küçük
+        olması) devrededir; sunum destelerindeki seyrek veya yanlış yerleştirilmiş yer imleri
+        bu kapıda elenir. Bu kural, gerçek belgelerde gözlemlenen içerik kayması hatasından
+        sonra eklendi.
+  \item \term{Docling (layout modeli)} --- kuruluysa, gövde içindeki alt başlıkları da ayrı
+        düğüm yapacak çözünürlüğü sağlar. Büyük PDF'lerde bellek tüketimini sınırlamak için
+        belge sayfa öbekleri hâlinde dönüştürülür.
+  \item \term{PyMuPDF sezgisel çözümleyici} --- bağımlılıksız yedek yol. Başlık tespiti satır
+        seviyesinde ve \emph{slayt duyarlıdır}: mutlak yazı tipi eşiğinin yanında
+        \emph{sayfa içi göreceli oran} da kullanılır, çünkü sunumlarda gövde yazısı zaten
+        globalde büyüktür.
+\end{enumerate}
+
+Üst katmanlardan biri kurulu değilse veya patlarsa sistem sessizce bir alt katmana düşer;
+``16 GB'lık makinede çalışır'' vaadi hiçbir koşulda bozulmaz.
+
+\subsection{Veri Katmanı --- İki Depo, Tek Kimlik Uzayı}
+
+Her belge iki depoya birden yazılır:
+
+\begin{itemize}
+  \item \term{SQLite} --- hiyerarşik ağaç: her düğümde başlık, üretilmiş \emph{özet}, sayfa
+        aralığı, token sayısı ve yaprak bilgisi. Şema sürümlenmiştir; sürüm değişiminde
+        yeniden indeksleme tetiklenir. Eşzamanlı yazma WAL kipi ve yazma kilidiyle korunur.
+  \item \term{ChromaDB} --- yalnızca içerik taşıyan düğümlerin cümle duyarlı parçaları,
+        kosinüs uzayında. Gömme vektörleri elle hesaplanıp veri tabanına verilir; gömme modeli
+        koleksiyon üst verisinde tutulur ve model değişince koleksiyon otomatik yeniden
+        oluşturulur (boyut uyuşmazlığı sessiz hataya dönüşmez).
+\end{itemize}
+
+İki depo \term{ortak düğüm kimliği} üzerinden kesişir. Bu, mimarinin can damarıdır: arayüzdeki
+ısı haritası bu eşlemeyle çizilir, kapsam içi arama ise bu kimlik kümesiyle daraltılır.
+
+\subsection{Sorgu Orkestrasyonu}
+
+\begin{enumerate}
+  \item \term{Isı haritası (küresel çift hat).} Vektör araması aday pasajları getirir; hibrit
+        bir yeniden sıralayıcı bunları puanlar. Yeniden sıralama, saf kosinüs benzerliği ile
+        sözlüksel bir hattı (IDF ağırlıklı BM25 + karakter üçlüleri) harmanlar. Karakter
+        üçlüleri, Türkçe'nin sondan eklemeli yapısını bir kök bulucuya ihtiyaç duymadan
+        çözdüğü için bilinçli tercih edildi.
+  \item \term{Recursive descent.} Kökün çocuklarından başlanır. Her turda öndeki düğümler
+        (başlık + özet + ısı puanı) dil modeline sunulur; model yapılandırılmış bir kararla
+        döner: \emph{oku}, \emph{alt başlığa in} ya da \emph{düşük güven}. Çağrı sayısı ve
+        seviye genişliği üst sınırlanır. Hedef bulunamazsa sistem semantik yedeğe düşer ve bu
+        durum yanıt üst verisinde dürüstçe raporlanır.
+  \item \term{Bağlam ekonomisi.} Katı bir token bütçesi uygulanır. Bütçe, seçilen düğümlerin
+        özetleri ve \emph{kapsam içi} pasaj araması sonuçları arasında paylaştırılır. Bütçe
+        aşımında rastgele kesme yapılmaz; önce ayrıntı pasajları, en son özetler feda edilir.
+  \item \term{Alıntılı sentez.} Model yalnızca verilen bağlamla, bölüm yolu ve sayfa atfı
+        vererek cevaplar; bağlamda bilgi yoksa bunu açıkça söylemesi istenir. Yanıt token
+        token akar.
+\end{enumerate}
+
+\subsection{Çok Belgeli Sorgu ve Sohbet}
+
+Sorgu uç noktası isteğe bağlı olarak önceki sohbet turlarını ve birden çok belge kimliğini
+alır. Akış iki ek aşamayla genişler: \term{soru yoğunlaştırma} (takip sorusu, tek ucuz model
+çağrısıyla bağımsız bir soruya çevrilir) ve \term{belge seçimi} (her belgenin kök özeti
+kullanılarak ilgili belgeler seçilir). Tek belgelik çekirdek mantık ortaktır; tek ve çok belge
+yolları aynı fonksiyonu paylaşır, böylece davranış kayması engellenir.
+
+% =====================================================================
+\section{Motor Yaklaşımı: Takılabilir Bileşenler}
+
+Proje bir uygulama değil, bir \term{motor} olarak konumlandırıldı. Bunu mümkün kılan sözleşme
+katmanı üç soyutlama tanımlar: \code{BaseParser}, \code{BaseLLM} ve \code{BaseEmbedder}.
+Çekirdek hiçbir somut model veya çözümleyici adı bilmez; yalnızca bu sözleşmelerden geçer.
+
+\begin{itemize}
+  \item Bir kurum, kendi belge biçimine özel çözümleyicisini tek bir yapılandırma satırıyla
+        takabilir (\code{PARSER = "paket.modul:Sinif"}).
+  \item Dil modeli sağlayıcısı Ollama ile sınırlı değildir; OpenAI uyumlu her yerel uç nokta
+        (vLLM, LM Studio, llama.cpp) desteklenir. Sağlık kontrolü sağlayıcıya duyarlıdır ---
+        Ollama kullanılmıyorsa Ollama'nın varlığı aranmaz.
+  \item Bütün sabitler tek bir yapılandırma modülünde toplanmıştır ve ortam değişkenleriyle
+        ezilebilir. Model değişimi kod değişimi gerektirmez.
+\end{itemize}
+
+% =====================================================================
+\section{Mühendislik Kalitesi}
+
+\subsection{Sağlamlaştırma ve Güvenlik}
+
+\begin{itemize}
+  \item \term{Yükleme güvenliği:} dosya adları dizin gezinme saldırısına karşı temizlenir,
+        diske çakışmayan benzersiz adlarla yazılır, boyut sınırı uygulanır ve iş durumu
+        kayıtları zaman aşımıyla temizlenir.
+  \item \term{Hızlı hata:} gömme katmanı sessiz yedeklemeye izin vermez. Model sunucusu yoksa
+        sistem hata verir; yanlış boyutlu vektörlerle sessizce bozulmuş bir dizin oluşmaz.
+  \item \term{Determinizm:} tüm model çağrılarında sıcaklık sıfırdır. Bu bir tercih değil,
+        ölçüm zorunluluğudur --- aksi hâlde karşılaştırmalı deney farkları gürültüye karışır.
+  \item \term{Eşzamanlılık:} sorgu uç noktaları bilinçli olarak senkron tanımlanır ve çerçeve
+        tarafından iş parçacığı havuzunda koşturulur; iki eşzamanlı sorgu birbirini bloklamaz.
+        Tam asenkron yeniden yazım, canlı model olmadan doğrulanamayacağı için bilinçli olarak
+        reddedildi ve bu karar belgelendi.
+\end{itemize}
+
+\subsection{Doğrulama Altyapısı}
+
+\begin{itemize}
+  \item \term{137 birim testi} --- çözümleyici, parçalama, yeniden sıralama, descent
+        yardımcıları, çok belgeli akış, dil seçimi, sağlamlaştırma ve değerlendirme metrikleri.
+        Testler canlı model gerektirmez (sahte model ve veri tabanı kullanılır), bu yüzden
+        sürekli entegrasyonda koşabilir.
+  \item \term{Dayanak doğrulaması (grounding).} Üretilen cevabın cümleleri, verilen bağlam
+        pasajlarıyla karakter $n$-gram örtüşmesi üzerinden deterministik olarak denetlenir;
+        desteklenmeyen cümleler işaretlenebilir veya düşürülebilir. Bu bileşen bilinçli olarak
+        \emph{model tabanlı değildir} --- daha önce denenen model-hakemli yaklaşım güvenilmez
+        çıktı verdiği için kaldırıldı.
+  \item \term{Ayrıştırma (ablation) zinciri.} Sistem beş kademede koşturulabilir: saf vektör
+        RAG $\rightarrow$ yalnız ağaç $\rightarrow$ çift hat $\rightarrow$ ısı yayılımı
+        $\rightarrow$ tam sistem. Her mekanizmanın katkısı böylece izole edilerek ölçülür.
+  \item \term{Değerlendirme kiti.} Kesin eşleşme, alt dize ve token-F1 metrikleri (Türkçe
+        güvenli normalleştirme ile) ve akademik veri kümesi yükleyicileri (QASPER,
+        FinanceBench) yazıldı. Metrikler deterministiktir; model-hakem kullanılmaz, sonuçlar
+        tekrar üretilebilir.
+\end{itemize}
+
+\begin{tcolorbox}[colback=white,colframe=aegisaccent,boxrule=0.8pt,arc=2pt,
+                  left=8pt,right=8pt,top=6pt,bottom=6pt]
+\textbf{Dürüstlük notu.} Değerlendirme \emph{altyapısı} tamamlanmış ve test edilmiştir; kapsamlı
+karşılaştırmalı koşular ise aşamalı bir plana bağlanmış olup halen yürütülmektedir. Bu dokümanda
+bilinçli olarak henüz elde edilmemiş doğruluk rakamları sunulmamaktadır. Ölçüm protokolü,
+kabul kapıları ve raporlanacak tablolar depoda kayıtlıdır.
+\end{tcolorbox}
+
+% =====================================================================
+\section{Teknoloji Yığını ve Proje Künyesi}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+\textbf{Katman} & \textbf{Kullanılan teknoloji} \\
+\midrule
+Servis & Python, FastAPI, Uvicorn (9 REST uç noktası; akışlı yanıt desteği) \\
+Arayüz & Streamlit --- ısı haritalı içindekiler ağacı, karar izi paneli \\
+Yapısal depo & SQLite (WAL, sürümlü şema) \\
+Vektör depo & ChromaDB (kosinüs uzayı) \\
+Dil modeli & Ollama üzerinden \code{qwen3:8b} (varsayılan); OpenAI uyumlu yerel uç noktalar \\
+Gömme & \code{bge-m3} --- çok dilli, Türkçe'de güçlü \\
+Belge çözümleme & PyMuPDF (temel), Docling (opsiyonel layout modeli) \\
+Paketleme & \code{pyproject.toml}, \code{pip install -e .}; \code{aegis serve/index/bench} komutları \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\vspace{0.6em}
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Ölçüt} & \textbf{Değer} & \textbf{Not} \\
+\midrule
+Birim test sayısı & 137 & canlı model gerektirmez \\
+Kaynak modül & 16 Python modülü & sözleşme, çekirdek, değerlendirme ayrık \\
+Geliştirme sürümü & 48 işleme (commit) & her faz kendi işlemesiyle kapanır \\
+Hedef donanım & 16 GB RAM, GPU zorunlu değil & bulut bağımlılığı yok \\
+Arayüz dili & Türkçe & yanıt dili sorunun diline uyarlanır \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =====================================================================
+\section{Bilinen Sınırlılıklar}
+
+Bu bölüm bilinçli olarak dokümanın içinde tutulmuştur; bir sistemin sınırlarını bilmemek,
+sınırlarının olmamasından daha risklidir.
+
+\begin{itemize}
+  \item Çok belgeli kipte arayüz ısı haritası kapatılmıştır: düğüm kimlikleri belge içinde
+        benzersizdir, belgeler arasında çakışır. Kapsam içi arama bu yüzden belge başına
+        koşturulur.
+  \item Docling yolunda sayfa atfı, alt başlık değil bölüm seviyesindedir.
+  \item Kapsamlı doğruluk karşılaştırmaları henüz tamamlanmamıştır (bkz. Bölüm 5).
+  \item Donanım kısıtı nedeniyle 30 milyar parametre üstü modeller denenememiştir; bu, ölçekleme
+        eğrisinde açık bir boşluk olarak not edilmektedir.
+\end{itemize}
+
+% =====================================================================
+\section{Yol Haritası}
+
+\begin{enumerate}
+  \item Aşamalı değerlendirme planının yürütülmesi: Türkçe gerileme testi, İngilizce hat
+        doğrulaması, akademik veri kümeleri üzerinde karşılaştırmalı koşu.
+  \item Ayrıştırma zinciri sonuçlarına göre bileşen bazlı katkı tablosunun yayımlanması ---
+        katkısı ölçülemeyen bir mekanizma varsa dürüstçe raporlanması veya kaldırılması.
+  \item Tablo ağırlıklı belgelerde gömme stratejisinin güçlendirilmesi (ölçüm bunu
+        gerekçelendirirse).
+  \item Model ölçekleme eğrisinin çıkarılması: farklı boyutlardaki yerel modellerle aynı
+        değerlendirme, ``kaliteyi sistem taşıyor'' tezinin doğrudan sınanması.
+\end{enumerate}
+
+\vspace{1.4em}
+\begin{center}
+{\color{aegisaccent}\rule{0.35\textwidth}{1pt}}
+\end{center}
+\vspace{0.4em}
+
+\begin{center}
+\small\itshape\color{aegisgray}
+Kaynak kod, mimari kararların gerekçeleri ve değerlendirme protokolü depoda açıkça
+belgelenmiştir.
+\end{center}
+
+\end{document}
