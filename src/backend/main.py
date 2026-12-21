@@ -19,6 +19,7 @@ from src.database.db_manager import DBManager
 from src.contracts.llm import get_llm, strip_think
 from src.engine.rerank import rerank as engine_rerank
 from src.engine import prompts
+from src.engine.packing import calculate_approx_tokens, pack_flat, passage_block as _passage_block
 
 app = FastAPI(title="Aegis RAG API", description="Frontier Systems-Oriented Hybrid RAG Backend with Context Economy and Execution Policy")
 
@@ -82,11 +83,6 @@ def clean_json_response(text: str) -> str:
             text = text[s:e + 1]
     text = re.sub(r",\s*([}\]])", r"\1", text)   # sonda kalan virgül: {..,} → {..}
     return text
-
-def calculate_approx_tokens(text: str) -> int:
-    """Metnin yaklaşık token boyutunu hesaplar (Türkçe için kelime * oran)."""
-    words = len(text.split())
-    return int(words * config.TOKEN_PER_WORD)
 
 def lexical_semantic_rerank(query: str, candidates: List[Dict[str, Any]], top_k: int = 3) -> List[Dict[str, Any]]:
     """Lexical-Semantik yeniden sıralayıcı (model-bağımsız BM25+n-gram; bkz. src/engine/rerank.py)."""
@@ -529,27 +525,13 @@ def _densify_heatmap(scored_hits: List[Dict[str, Any]]) -> Dict[Any, float]:
     }
 
 
-def _passage_block(res: Dict[str, Any], label: str = "Pasaj") -> str:
-    """Bir arama sonucunu alıntılı bağlam bloğuna çevirir (bölüm yolu + varsa sayfa)."""
-    meta = res["metadata"]
-    page = meta.get("start_page")
-    page_str = f", s.{page}" if page and page != -1 else ""
-    return f"--- {label} ({meta.get('path', 'Genel')}{page_str}) ---\n{res['content']}"
-
-
 def _flat_rag_context(query, reranked_hits, heatmap_scores, trace):
     """
     ABLATION="flat_rag": ağaç/descent kapalı, saf RAG — global vektör top-k pasajları → sentez.
     Aegis vs saf RAG karşılaştırması için (paper). Aynı (qa_prompt, meta, extractive) döner.
     """
-    blocks, tokens, budget = [], 0, config.TOKEN_BUDGET
-    for idx, res in enumerate(reranked_hits[:config.CONTEXT_PASSAGES]):
-        block = _passage_block(res, f"Pasaj #{idx + 1}")
-        t = calculate_approx_tokens(block)
-        if tokens + t > budget:
-            break
-        blocks.append(block)
-        tokens += t
+    packed, tokens = pack_flat(reranked_hits, config.TOKEN_BUDGET, config.CONTEXT_PASSAGES)
+    blocks = [p.block for p in packed]
     trace.append(f"🧪 **ABLATION (flat_rag):** ağaç/descent kapalı; {len(blocks)} global pasaj → sentez.")
     meta = {
         "selected_node_ids": [], "execution_policy": "Flat RAG (ablation)",

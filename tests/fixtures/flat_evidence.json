@@ -1,0 +1,16 @@
+{
+  "budget": 9, "passage_limit": 2,
+  "sources": [
+    {"dataset":"demo", "doc_key":"coast", "document_id":7, "text":"Kıyı mavi. Sis indi. Sis indi."},
+    {"dataset":"demo", "doc_key":"island", "document_id":8, "text":"Kıyı mavi."}
+  ],
+  "cases": [
+    {"golden":{"dataset":"demo","document_id":7,"query":"Kıyı nasıl?", "evidence_labels":{"doc_key":"coast","spans":["Kıyı mavi."]}},
+     "ranked":[{"content":"Kıyı mavi.","metadata":{"document_id":7}}]},
+    {"golden":{"dataset":"demo","document_id":7,"query":"Sıralamada ikinci ise?", "evidence_labels":{"doc_key":"coast","spans":["Kıyı mavi."]}},
+     "ranked":[{"content":"Kıyı mavi.","metadata":{"document_id":8}},{"content":"Kıyı mavi.","metadata":{"document_id":7}}]},
+    {"golden":{"dataset":"demo","document_id":7,"query":"Sis?", "evidence_labels":{"doc_key":"coast","spans":["Sis indi.","Yağmur."]}},
+     "ranked":[{"content":"Sis indi.","metadata":{"document_id":7}}]},
+    {"golden":{"dataset":"demo","document_id":7,"query":"Etiketsiz?"},"ranked":[]}
+  ]
+}

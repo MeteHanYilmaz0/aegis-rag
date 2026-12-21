@@ -153,6 +153,9 @@ def to_golden_set(records: List[Record], doc_id_map: Dict[str, int],
             "query": r.question,
             "expect_any": list(r.gold_answers),
         }
+        if r.evidence:
+            # Evaluation sidecar only. QASPER unions annotations, not one required set.
+            entry["evidence_labels"] = {"doc_key": r.doc_key, "spans": list(r.evidence)}
         if r.unanswerable:
             entry["unanswerable"] = True
             entry["expect_any"] = []

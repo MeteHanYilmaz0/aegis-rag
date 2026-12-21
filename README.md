@@ -57,6 +57,11 @@ python -m unittest discover tests          # birim testler (parser/chunking/desc
 python tests/benchmark_suite.py            # golden-set değerlendirme (canlı backend gerekir)
 ```
 
+**Model indirmeden son bağlamı ölçmek:** `python -m src.eval.packed_evidence tests/fixtures/flat_evidence.json`
+komutu, sıralanmış sentetik pasajları gerçek `flat_rag` paketleyicisinden geçirir. Örnekte aynı metin
+yanlış belgeden geldiğinde doğru pasaj bütçenin dışında kalır: sonuç **miss**.
+[Girdi şeması ve ölçüm sınırları](docs/packed-evidence.md).
+
 ## Yapılandırma
 Tüm sabitler [`src/config.py`](src/config.py)'de toplanmıştır (model adları, token bütçesi, chunk boyutu, top_k, timeout'lar). `AEGIS_*` ortam değişkenleriyle ezilebilir; mimari model-agnostiktir.
 
